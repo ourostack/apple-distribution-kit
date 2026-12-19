@@ -48,15 +48,16 @@ describe("npm audit with time-boxed allowances", () => {
   })
 
   it("reads npm audit's JSON from a failing run, and fails when there is none", () => {
-    const failing = () => { throw Object.assign(new Error("exit 1"), { stdout: Buffer.from(JSON.stringify(audit())) }) }
-    expect(runAudit({ root: ROOT, execSyncImpl: failing, today: "2026-11-17" }).ok).toBe(true)
+    const failing = (body: unknown) => () => { throw Object.assign(new Error("exit 1"), { stdout: Buffer.from(JSON.stringify(body)) }) }
+    expect(runAudit({ root: ROOT, execSyncImpl: failing({ vulnerabilities: {} }), today: "2026-11-17" }).ok).toBe(true)
+    expect(runAudit({ root: ROOT, execSyncImpl: failing(audit()), today: "2026-11-17" }).ok).toBe(false)
     expect(runAudit({ root: ROOT, execSyncImpl: () => "not json", today: "2026-11-17" }).ok).toBe(false)
     expect(runAudit({ root: ROOT, execSyncImpl: () => JSON.stringify({ error: { summary: "offline" } }), today: "2026-11-17" }).errors)
       .toEqual(["npm audit failed: offline"])
   })
 
-  it("allows only picomatch's unfixed ReDoS, with a date and the advisory's link", () => {
+  it("allows no advisories now that every one has a fix", () => {
     const file = JSON.parse(readFileSync(join(ROOT, "audit-allowance.json"), "utf-8"))
-    expect(file.allowed.map((e: { id: string; packageName: string; url: string }) => `${e.id} ${e.packageName} ${e.url}`)).toEqual([`GHSA-fc5q-39xc-vjpf picomatch ${URL}`])
+    expect(file.allowed).toEqual([])
   })
 })
