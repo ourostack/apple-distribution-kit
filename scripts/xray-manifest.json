@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "app": { "name": "X-ray Fixture", "bundleId": "test.example.xray", "sku": "XRAY-FIXTURE", "primaryLocale": "en-US" },
+  "team": { "teamId": "AXXRAY0001", "providerPublicId": "000000000" },
+  "channels": [
+    {
+      "id": "mac-app-store",
+      "platform": "macos",
+      "distribution": "app-store",
+      "bundleId": "test.example.xray",
+      "buildCommand": "true",
+      "packageCommand": "true",
+      "store": {
+        "version": "1.0",
+        "copyright": "Copyright 2026",
+        "category": "PRODUCTIVITY",
+        "screenshots": ["store-assets/mac/01-main.png"],
+        "privacy": { "policyUrl": "https://example.com/privacy", "collectsData": false },
+        "exportCompliance": { "usesEncryption": true, "exempt": true }
+      }
+    }
+  ]
+}
