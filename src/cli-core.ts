@@ -139,6 +139,7 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
     if (command === "store" && subcommand === "release") {
       return storeCommand(io, json, args, async (common) => {
         const whatsNew = optionValue(args, "--whats-new");
+        const whatsNewFor = optionValue(args, "--whats-new-for");
         const builds = optionValue(args, "--builds");
         const result = await (dependencies.releaseToAppStore ?? releaseToAppStoreFromConfig)({
           ...common,
@@ -146,7 +147,8 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
           first: args.includes("--first"),
           rejectionHandled: args.includes("--rejection-handled"),
           ...(builds !== undefined ? { builds: builds.split(",") } : {}),
-          ...(whatsNew ? { whatsNew } : {})
+          ...(whatsNew ? { whatsNew } : {}),
+          ...(whatsNewFor ? { whatsNewFor } : {})
         });
         return { result, line: result.summary };
       });

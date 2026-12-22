@@ -5,7 +5,7 @@ description: >-
 inputs:
   bundle-id: { description: "The app's bundle id", required: true }
   platforms: { description: "IOS, MAC_OS, or both with a space between", default: IOS }
-  listing: { description: "The listing file; its version.whatsNew, when there is one, becomes What's New where a language has none", default: distribution/app-store.json }
+  listing: { description: "The listing file; its version.whatsNew, when there is one, becomes What's New where a language has none, for the version its version.versionString names", default: distribution/app-store.json }
   build-tags: { description: "How the TestFlight workflow tags a published commit, up to the build number. Only builds tagged on main go public", default: testflight/ }
   key-id: { description: "App Store Connect API key id", required: true }
   issuer-id: { description: "App Store Connect API issuer id", required: true }

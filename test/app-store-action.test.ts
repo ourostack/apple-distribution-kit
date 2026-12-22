@@ -14,7 +14,7 @@ async function runAction(input: { answers: { result?: object; error?: object }[]
   await writeFile(calls, "");
   for (const [index, answer] of input.answers.entries()) await writeFile(join(directory, `answer-${index}`), JSON.stringify(answer));
   await writeFile(join(directory, "issues"), JSON.stringify(input.issues ?? []));
-  await writeFile(join(directory, "listing.json"), JSON.stringify({ version: { whatsNew: ["One", "Two"] } }));
+  await writeFile(join(directory, "listing.json"), JSON.stringify({ version: { versionString: "1.1", whatsNew: ["One", "Two"] } }));
   const tool = async (name: string, body: string) => {
     await writeFile(join(directory, name), `#!/usr/bin/env bash\nprintf '%s\\n' "${name} $*" >> "${calls}"\n${body}\n`);
     await chmod(join(directory, name), 0o755);
@@ -44,7 +44,7 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     expect(output).toContain("IOS: 1.1 (20) is waiting for review.");
     expect(asked).toContain("git tag --merged origin/main --list testflight/*");
     expect(asked).toContain("--builds 9,20 ");
-    expect(asked).toContain("--whats-new One\nTwo --json");
+    expect(asked).toContain("--whats-new One\nTwo --whats-new-for 1.1 --json");
     expect(asked).not.toContain("issue create");
   });
 

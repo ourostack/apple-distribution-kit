@@ -217,9 +217,16 @@ Every input is described in [`app-store/action.yml`](../app-store/action.yml), s
 
 - **A rejection** opens an `app-review` issue in the app's repository and holds App Store releases until it closes. Closed by a pull request ("Fixes #12"), it sends the first build that contains that pull request. Closed by hand, it sends the newest build, which suits a listing fix or a reply to Apple. TestFlight carries on throughout.
 - **Anything else Apple refuses**, such as a missing screenshot, opens a "stuck" issue with Apple's reason. The action retries every hour and closes the issue when it works.
-- **What's New** keeps what someone wrote. A language that has none gets `version.whatsNew` from `distribution/app-store.json`, or a plain line.
+- **What's New** keeps what someone wrote. A language that has none gets `version.whatsNew` from `distribution/app-store.json` when `version.versionString` there is the version being sent, so old notes never repeat. Otherwise it gets a plain line.
 - **A version approved for manual release** is released: an app that adds this file releases automatically.
 - **The first submission** is the app team's: `store release --first`.
+
+### What stops a first submission
+
+Apple names these only when you submit (Poopalz, 2026-12-22), so settle them first:
+
+- **A price.** A new app already has a price schedule with no price in it. `GET /v1/appPriceSchedules/<id>/manualPrices` must list one, even for a free app.
+- **App Compliance, in App Store Connect on the web:** the regulated medical device declaration (Health & Fitness and Medical apps), and for mainland China the Security Assessment and AI-generated content declarations.
 
 Replacing a waiting build restarts its review, so an app that merges all day can keep pushing its own review back.
 
