@@ -1,4 +1,4 @@
-import { createAppStoreConnectClient, loadAscAuth, type AppStoreConnectClient } from "./asc.js";
+import { AppStoreConnectError, createAppStoreConnectClient, loadAscAuth, type AppStoreConnectClient } from "./asc.js";
 import { createRequiresHuman, type RequiresHuman } from "./plan.js";
 
 /**
@@ -30,6 +30,8 @@ export interface ReviewSubmissionStatus {
 
 export interface ReviewStatus {
   appId: string;
+  /** False when no countries were ever chosen: Apple can approve a version and call it live, yet its App Store page is a 404. */
+  hasAvailability: boolean;
   versions: ReviewVersionStatus[];
   submissions: ReviewSubmissionStatus[];
 }
@@ -79,7 +81,19 @@ export async function readReviewStatus(
       });
     }
   }
-  return { appId, versions, submissions };
+  return { appId, hasAvailability: await readHasAvailability(client, appId), versions, submissions };
+}
+
+async function readHasAvailability(client: AppStoreConnectClient, appId: string): Promise<boolean> {
+  try {
+    const body = await client.get(`/v1/apps/${appId}/appAvailabilityV2`);
+    return isRecord(body) && Boolean(body.data);
+  } catch (error) {
+    if (error instanceof AppStoreConnectError && error.status === 404) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** Reads review status with the API key in a kit config file. */

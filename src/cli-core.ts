@@ -227,6 +227,9 @@ async function reviewStatusCommand(
     for (const submission of status.submissions) {
       io.stdout(`Review submission ${submission.id} (${submission.platform}): ${submission.state}${submission.submittedDate ? `, submitted ${submission.submittedDate}` : ""}\n`);
     }
+    if (!status.hasAvailability) {
+      io.stdout("Warning: no countries are chosen for this app, so nobody can get it even after App Review approves it. Set its availability in App Store Connect, under Pricing and Availability.\n");
+    }
     return 0;
   } catch (error) {
     return fail(io, json, EXIT.unavailable, { code: "review_status_failed", message: (error as Error).message });

@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { AppStoreConnectClient } from "../src/asc.js";
+import { AppStoreConnectError, type AppStoreConnectClient } from "../src/asc.js";
 import { createCli } from "./why-shim.ts";
 import {
   readReviewMessages,
@@ -47,6 +47,7 @@ describe("readReviewStatus", () => {
     const status = await readReviewStatus(fakeClient(statusRoutes), { bundleId: "app.example" });
     expect(status).toEqual({
       appId: "APP",
+      hasAvailability: true,
       versions: [
         { platform: "IOS", version: "1.0", state: "REJECTED", releaseType: "AFTER_APPROVAL" },
         { platform: "IOS", version: "0.9", state: "READY_FOR_DISTRIBUTION" },
@@ -63,7 +64,26 @@ describe("readReviewStatus", () => {
   it("reads only the platforms asked for", async () => {
     const calls: string[] = [];
     await readReviewStatus(fakeClient(statusRoutes, calls), { bundleId: "app.example", platforms: ["MAC_OS"] });
-    expect(calls).toEqual(["/v1/apps", "/v1/apps/APP/appStoreVersions#MAC_OS", "/v1/reviewSubmissions#MAC_OS"]);
+    expect(calls).toEqual(["/v1/apps", "/v1/apps/APP/appStoreVersions#MAC_OS", "/v1/reviewSubmissions#MAC_OS", "/v1/apps/APP/appAvailabilityV2"]);
+  });
+
+  it("says when no countries were chosen, and passes on any other failure", async () => {
+    const failing = (status: number): AppStoreConnectClient => {
+      const base = fakeClient(statusRoutes);
+      return {
+        ...base,
+        get: async (path, query) => {
+          if (path.endsWith("/appAvailabilityV2")) {
+            throw new AppStoreConnectError({ status, code: "E", message: `HTTP ${status}`, retryable: false });
+          }
+          return base.get(path, query);
+        }
+      };
+    };
+    expect((await readReviewStatus(failing(404), { bundleId: "app.example" })).hasAvailability).toBe(false);
+    await expect(readReviewStatus(failing(403), { bundleId: "app.example" })).rejects.toThrow("HTTP 403");
+    const empty = fakeClient({ ...statusRoutes, "/v1/apps/APP/appAvailabilityV2": { data: null } });
+    expect((await readReviewStatus(empty, { bundleId: "app.example" })).hasAvailability).toBe(false);
   });
 
   it("refuses an unknown bundle ID", async () => {
@@ -170,6 +190,7 @@ describe("readReviewMessages", () => {
 describe("review status command", () => {
   const status = {
     appId: "APP",
+    hasAvailability: true,
     versions: [{ platform: "IOS" as const, version: "1.0", state: "REJECTED" }],
     submissions: [
       { id: "S1", platform: "IOS" as const, state: "UNRESOLVED_ISSUES", submittedDate: "2026-10-25T10:08:40Z" },
@@ -196,6 +217,17 @@ describe("review status command", () => {
       "Review submission S1 (IOS): UNRESOLVED_ISSUES, submitted 2026-10-25T10:08:40Z\n" +
       "Review submission S0 (IOS): COMPLETE\n"
     );
+  });
+
+  it("warns when an approved app has no countries chosen", async () => {
+    const { cli, stdout } = cliWith(async () => ({
+      appId: "APP",
+      hasAvailability: false,
+      versions: [{ platform: "MAC_OS", version: "0.9.113", state: "READY_FOR_SALE" }],
+      submissions: []
+    }));
+    await expect(cli(["review", "status", "--bundle-id", "app.example"])).resolves.toBe(0);
+    expect(stdout.join("")).toContain("Warning: no countries are chosen for this app");
   });
 
   it("prints JSON and reads both platforms by default", async () => {
@@ -232,14 +264,14 @@ describe("review status command", () => {
       new Response(JSON.stringify(url.pathname === "/v1/apps" ? { data: [{ id: "APP" }] } : { data: [] }), { status: 200 })) as unknown as typeof fetch;
     try {
       await expect(readReviewStatusFromConfig({ configPath, bundleId: "app.example", platforms: ["IOS"], fetch: fetchImpl }))
-        .resolves.toEqual({ appId: "APP", versions: [], submissions: [] });
+        .resolves.toEqual({ appId: "APP", hasAvailability: true, versions: [], submissions: [] });
       await expect(readReviewStatusFromConfig({ configPath, bundleId: "app.example", fetch: fetchImpl }))
-        .resolves.toEqual({ appId: "APP", versions: [], submissions: [] });
+        .resolves.toEqual({ appId: "APP", hasAvailability: true, versions: [], submissions: [] });
       const originalFetch = globalThis.fetch;
       globalThis.fetch = fetchImpl;
       try {
         await expect(readReviewStatusFromConfig({ configPath, bundleId: "app.example", platforms: ["IOS"] }))
-          .resolves.toEqual({ appId: "APP", versions: [], submissions: [] });
+          .resolves.toEqual({ appId: "APP", hasAvailability: true, versions: [], submissions: [] });
       } finally {
         globalThis.fetch = originalFetch;
       }

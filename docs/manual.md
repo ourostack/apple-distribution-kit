@@ -182,7 +182,7 @@ While any version is with App Review, check its state at the start of every sess
 apple-distribution-kit review status --bundle-id app.example [--platform IOS|MAC_OS] [--json]
 ```
 
-`review status` needs only the API key. It lists every App Store version and review submission. In code, `readReviewStatus(client, { bundleId })` returns the same data, and `reviewTransition(previous, current, label)` decides what a state change should announce, for a scheduled watch that comments on an issue or sends an alert.
+`review status` needs only the API key. It lists every App Store version and review submission, and warns when no countries are chosen for the app (`hasAvailability: false`). Apple still approves such an app and calls it `READY_FOR_SALE`, but its App Store page is a 404: Ouro MD 0.9.113 was approved that way in December 2026. In code, `readReviewStatus(client, { bundleId })` returns the same data, and `reviewTransition(previous, current, label)` decides what a state change should announce, for a scheduled watch that comments on an issue or sends an alert.
 
 | State | Meaning | Next step |
 | --- | --- | --- |
@@ -190,7 +190,7 @@ apple-distribution-kit review status --bundle-id app.example [--platform IOS|MAC
 | `REJECTED`, `METADATA_REJECTED`, `INVALID_BINARY` (review submission `UNRESOLVED_ISSUES`) | Rejected | Read the reason, fix, resubmit |
 | `PENDING_DEVELOPER_RELEASE` | Approved, release type `MANUAL` | Release it |
 | `PENDING_APPLE_RELEASE`, `PROCESSING_FOR_APP_STORE` | Approved, Apple is releasing it | Keep watching |
-| `READY_FOR_SALE`, `READY_FOR_DISTRIBUTION` | Live | Stop watching |
+| `READY_FOR_SALE`, `READY_FOR_DISTRIBUTION` | Live, unless `hasAvailability` is false | Choose countries if it is false, then stop watching |
 
 ### Reading App Review's reason
 
