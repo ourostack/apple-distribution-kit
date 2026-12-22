@@ -180,7 +180,7 @@ Once Apple has approved a version of an app, each TestFlight build of main goes 
 
 The app's TestFlight workflow needs three things first:
 
-1. **It publishes only green commits of main, and tags each one** `testflight/<build number>`. Only builds with such a tag on main can go public.
+1. **It publishes only green commits of main, and tags each one** `testflight/<build number>`, or another prefix you give as `build-tags`. Only builds with such a tag on main can go public.
 2. **It takes the version number from the kit**, where it already builds the kit and writes its key config, and passes the number to `xcodebuild` as `MARKETING_VERSION`. Apple closes a number once it is approved, so a project that keeps its own stops after one release:
 
    ```sh
@@ -215,7 +215,7 @@ jobs:
 
 Every input is described in [`app-store/action.yml`](../app-store/action.yml), such as `platforms` for a Mac app.
 
-- **A rejection** opens an `app-review` issue in the app's repository and holds App Store releases until it closes, for example through "Fixes #12". The next build uploaded after that is sent. If the answer needed no new build, label the issue `same-build` before closing it. TestFlight carries on throughout.
+- **A rejection** opens an `app-review` issue in the app's repository and holds App Store releases until it closes. Closed by a pull request ("Fixes #12"), it sends the first build that contains that pull request. Closed by hand, it sends the newest build, which suits a listing fix or a reply to Apple. TestFlight carries on throughout.
 - **Anything else Apple refuses**, such as a missing screenshot, opens a "stuck" issue with Apple's reason. The action retries every hour and closes the issue when it works.
 - **What's New** keeps what someone wrote. A language that has none gets `version.whatsNew` from `distribution/app-store.json`, or a plain line.
 - **A version approved for manual release** is released: an app that adds this file releases automatically.

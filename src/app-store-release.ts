@@ -5,7 +5,7 @@ import { LIVE_STATES, REJECTED_STATES, RELEASING_STATES, type ReviewPlatform } f
  * Keeps the App Store on the newest TestFlight build. Once an app has had one version approved, `releaseToAppStore`
  * sends the newest build to App Review with automatic release, and replaces a build that is still waiting. It is safe
  * to run at any time: it reads where things stand and does only what is left. App Review stops it in two places: a
- * version under review is left alone, and a rejected one waits for a build made after the rejection was answered.
+ * version under review is left alone, and a rejected one waits until it is told that the rejection was answered.
  */
 const WAITING = ["WAITING_FOR_REVIEW"];
 const UNDER_REVIEW = ["IN_REVIEW", "WAITING_FOR_EXPORT_COMPLIANCE", ...RELEASING_STATES];
@@ -65,10 +65,8 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   builds?: readonly string[];
   /** Submit an app that has never been approved. */
   first?: boolean;
-  /** When the last rejection was answered. A build uploaded after this is sent. */
-  rejectionHandled?: Date;
-  /** The rejection was answered without a new build (a listing fix, a reply to Apple), so the same one may go again. */
-  sameBuild?: boolean;
+  /** The last rejection was answered: send the newest of `builds`, which should then be only those with the fix. */
+  rejectionHandled?: boolean;
   sleep?: (ms: number) => Promise<void>;
 }): Promise<AppStoreRelease> {
   const sleep = input.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -87,8 +85,19 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   const underReview = versions.find(({ state }) => UNDER_REVIEW.includes(state));
   if (underReview) return leftAlone(underReview);
 
-  const build = (await readBuilds(client, appId, platform)).find(({ number }) => input.builds?.includes(number) ?? true);
-  if (!build) return { state: "up-to-date", summary: "There is no processed TestFlight build to send." };
+  let open = versions.find(({ state }) => [...EDITABLE, ...WAITING].includes(state));
+  const rejected = open && REJECTED_STATES.includes(open.state) ? open : undefined;
+  if (rejected && !input.rejectionHandled) {
+    return { state: "rejected", version: rejected.version, summary: `App Review rejected ${rejected.version} (${rejected.state}). Read the reason and fix it, then pass --rejection-handled, with --builds for the builds that have the fix.` };
+  }
+
+  const processed = await readBuilds(client, appId, platform);
+  const build = processed.find(({ number }) => input.builds?.includes(number) ?? true);
+  if (!build) {
+    if (rejected) return { state: "rejected", version: rejected.version, summary: `The rejection of ${rejected.version} is answered, and no processed TestFlight build has the fix yet. The first one that does is sent.` };
+    if (processed.length > 0) throw new Error(`TestFlight has processed builds (newest ${processed[0]!.number}), but none of them is in --builds, so none may go public. Check how published builds are tagged.`);
+    return { state: "up-to-date", summary: "There is no processed TestFlight build to send." };
+  }
   const live = versions.filter(({ state }) => APPROVED_ONCE.includes(state)).sort((a, b) => compareVersions(a.version, b.version)).at(-1);
   if (live && compareVersions(build.version, live.version) <= 0) {
     return (await attachedBuild(client, live.id)) === build.id
@@ -96,19 +105,6 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
       : { state: "needs-build", version: build.version, build: build.number, summary: `Build ${build.number} is ${build.version}, and ${live.version} is already approved, so Apple won't take it. Build again with the number from store next-version.` };
   }
 
-  let open = versions.find(({ state }) => [...EDITABLE, ...WAITING].includes(state));
-  if (open && REJECTED_STATES.includes(open.state)) {
-    const rejectedBuild = await attachedBuild(client, open.id);
-    const answered = input.rejectionHandled && (input.sameBuild || (build.id !== rejectedBuild && build.uploaded > input.rejectionHandled.getTime()));
-    if (!answered) {
-      return {
-        state: "rejected", version: open.version, ...(rejectedBuild ? { build: rejectedBuild } : {}),
-        summary: input.rejectionHandled
-          ? `App Review rejected ${open.version}. That was answered, so the next build uploaded from now on is sent.`
-          : `App Review rejected ${open.version} (${open.state}). Read the reason and fix it, then pass when you did as --rejection-handled.`
-      };
-    }
-  }
   if (open && WAITING.includes(open.state)) {
     if ((await attachedBuild(client, open.id)) === build.id) {
       if (open.releaseType === "MANUAL") await patch(client, "appStoreVersions", open.id, { releaseType: "AFTER_APPROVAL" });

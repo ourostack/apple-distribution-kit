@@ -140,14 +140,11 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
       return storeCommand(io, json, args, async (common) => {
         const whatsNew = optionValue(args, "--whats-new");
         const builds = optionValue(args, "--builds");
-        const handled = optionValue(args, "--rejection-handled");
-        if (handled && Number.isNaN(Date.parse(handled))) throw new Error(`--rejection-handled "${handled}" is not a time, such as 2026-12-22T15:00:00Z`);
         const result = await (dependencies.releaseToAppStore ?? releaseToAppStoreFromConfig)({
           ...common,
           platform: (optionValue(args, "--platform") ?? "IOS") as ReviewPlatform,
           first: args.includes("--first"),
-          sameBuild: args.includes("--same-build"),
-          ...(handled ? { rejectionHandled: new Date(handled) } : {}),
+          rejectionHandled: args.includes("--rejection-handled"),
           ...(builds !== undefined ? { builds: builds.split(",") } : {}),
           ...(whatsNew ? { whatsNew } : {})
         });

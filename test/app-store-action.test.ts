@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 const script = fileURLToPath(new URL("../app-store/run.sh", import.meta.url));
 
 /** Runs the action's script with a made-up kit and gh, and returns what it asked of them. */
-async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; issuesFail?: boolean }) {
+async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; fixedTags?: string; closedBy?: string; issuesFail?: boolean }) {
   const directory = await mkdtemp(join(tmpdir(), "adk-action-"));
   const calls = join(directory, "calls");
   await writeFile(calls, "");
@@ -20,8 +20,8 @@ async function runAction(input: { answers: { result?: object; error?: object }[]
     await chmod(join(directory, name), 0o755);
   };
   await tool("kit", `n=$(grep -c '^kit store' "${calls}"); f="${directory}/answer-$((n - 1))"; cat "$f"; ! grep -q '"error"' "$f"`);
-  await tool("gh", `case "$1 $2" in "issue list") ${input.issuesFail ? "exit 1" : `cat "${directory}/issues"`} ;; esac`);
-  await tool("git", `printf '%b' "${input.tags ?? "testflight/build-9\\ntestflight/build-20\\n"}"`);
+  await tool("gh", `case "$1 $2" in "issue list") ${input.issuesFail ? "exit 1" : `cat "${directory}/issues"`} ;; "api graphql") echo "${input.closedBy ?? ""}" ;; esac`);
+  await tool("git", `case "$*" in *cat-file*) ;; *--contains*) printf '%b' "${input.fixedTags ?? ""}" ;; *) printf '%b' "${input.tags ?? "testflight/9\\ntestflight/20\\ntestflight/old-3\\n"}" ;; esac`);
   const env = {
     PATH: `${directory}:${process.env.PATH}`, KIT: join(directory, "kit"), BUNDLE_ID: "app.example", PLATFORMS: "IOS", LISTING: join(directory, "listing.json"),
     BUILD_TAGS: "testflight/", MAIN: "origin/main", GITHUB_REPOSITORY: "example/app", ASC_KEY_ID: "K", ASC_ISSUER_ID: "I", ASC_KEY_BASE64: "a2V5"
@@ -31,10 +31,10 @@ async function runAction(input: { answers: { result?: object; error?: object }[]
   await rm(directory, { recursive: true });
   return { output, asked };
 }
-const rejected = { result: { state: "rejected", summary: "Rejected.", version: "1.1", build: "B1" } };
+const rejected = { result: { state: "rejected", summary: "Rejected.", version: "1.1" } };
 const submitted = { result: { state: "submitted", summary: "1.1 (20) is waiting for review." } };
 const rejection = (state: string, ...labels: string[]) => ({
-  number: 7, state, title: "App Review rejected IOS 1.1", body: "<!-- app-review IOS 1.1 B1 -->", closedAt: "2026-12-22T15:00:00Z", labels: labels.map((name) => ({ name }))
+  number: 7, state, title: "App Review rejected IOS 1.1", body: "<!-- app-review IOS -->", labels: labels.map((name) => ({ name }))
 });
 
 // Each test starts several shells, which a loaded machine is slow to do.
@@ -54,20 +54,30 @@ describe("the App Store action", { timeout: 60_000 }, () => {
   });
 
   it("turns a rejection into one issue and holds while it is open", async () => {
-    expect((await runAction({ answers: [rejected] })).asked).toMatch(/issue create .*App Review rejected IOS 1\.1 --body <!-- app-review IOS 1\.1 B1 -->/);
+    expect((await runAction({ answers: [rejected] })).asked).toMatch(/issue create .*App Review rejected IOS 1\.1 --body <!-- app-review IOS -->/);
     expect((await runAction({ answers: [rejected], issues: [rejection("OPEN")] })).asked).not.toMatch(/issue create|--rejection-handled/);
   });
 
-  it("sends again once the issue closes, and never reuses an answer for a second rejection", async () => {
-    const handled = await runAction({ answers: [rejected, submitted], issues: [rejection("CLOSED")] });
-    expect(handled.asked).toContain("--rejection-handled 2026-12-22T15:00:00Z --json");
-    expect(handled.asked).toContain("issue edit 7 -R example/app --add-label resubmitted");
-    expect((await runAction({ answers: [rejected, submitted], issues: [rejection("CLOSED", "same-build")] })).asked).toContain("--same-build");
-    const waiting = await runAction({ answers: [rejected, rejected], issues: [rejection("CLOSED")] });
-    expect(waiting.asked).not.toMatch(/issue (create|edit)/);
+  it("sends the newest build when the issue is closed by hand", async () => {
+    const { asked } = await runAction({ answers: [rejected, submitted], issues: [rejection("CLOSED")] });
+    expect(asked).toMatch(/--builds 9,20 [\s\S]*--rejection-handled --json/);
+    expect(asked).toContain("issue edit 7 -R example/app --add-label resubmitted");
+  });
+
+  it("sends only builds that contain the pull request that closed the issue", async () => {
+    const fixed = await runAction({ answers: [rejected, submitted], issues: [rejection("CLOSED")], closedBy: "abc123", fixedTags: "testflight/20\\n" });
+    expect(fixed.asked).toMatch(/--builds 20 [\s\S]*--rejection-handled/);
+    const notBuiltYet = await runAction({ answers: [rejected, rejected], issues: [rejection("CLOSED")], closedBy: "abc123" });
+    expect(notBuiltYet.asked).toMatch(/--builds 0 [\s\S]*--rejection-handled/);
+    expect(notBuiltYet.asked).not.toMatch(/issue (create|edit)/);
+  });
+
+  it("never reuses an answer for a second rejection, and closes an issue answered in App Store Connect", async () => {
     const again = await runAction({ answers: [rejected], issues: [rejection("CLOSED", "resubmitted")] });
     expect(again.asked).toContain("issue create");
     expect(again.asked).not.toContain("--rejection-handled");
+    const byHand = await runAction({ answers: [submitted], issues: [rejection("OPEN")] });
+    expect(byHand.asked).toMatch(/issue edit 7 .*resubmitted[\s\S]*issue close 7/);
   });
 
   it("files one issue for a release that can't be sent, and closes it when it works again", async () => {
