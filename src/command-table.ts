@@ -40,6 +40,33 @@ const declared = [
     flags: { channel, manifest, artifact },
   }),
   defineCommand({
+    name: "store release",
+    summary: "Send the newest TestFlight build to App Review with automatic release, replacing one still waiting. Safe to run at any time: it does only what is left.",
+    effect: "others",
+    why: "required",
+    flags: {
+      "bundle-id": flag("string", "The app's bundle id.", { required: true }),
+      platform: flag("enum", "IOS or MAC_OS. Defaults to IOS.", { values: ["IOS", "MAC_OS"] }),
+      "whats-new": flag("string", "What's New text. Defaults to what the version already says, or a plain line."),
+      first: flag("boolean", "Also submit an app Apple has never approved."),
+      "rejection-handled": flag("boolean", "The last rejection was answered, so submit again."),
+      config,
+    },
+    output: "{ ok, result: { state, summary, version, build } }",
+  }),
+  defineCommand({
+    name: "store next-version",
+    summary: "Print the version number the next build should carry: the project's own, or the next one up once Apple has closed it.",
+    effect: "private",
+    readOnly: true,
+    flags: {
+      "bundle-id": flag("string", "The app's bundle id.", { required: true }),
+      project: flag("string", "The project's own version number, such as 1.2.", { required: true }),
+      config,
+    },
+    output: "{ ok, result: { version } }",
+  }),
+  defineCommand({
     name: "testflight plan",
     summary: "Build TestFlight publish actions and blockers. Reads the manifest only.",
     effect: "private",
@@ -290,6 +317,7 @@ const declared = [
 
 /** What each command other people see would do, and who would see it: its `--dry-run` preview. */
 const PREVIEWS: Readonly<Record<string, readonly [who: string, summary: string]>> = {
+  "store release": ["App Review, and everyone on the App Store once it is approved", "Would send the newest TestFlight build to App Review, to go live on approval."],
   "testflight publish": ["the testers in the beta groups named in the manifest", "Would send the TestFlight requests to App Store Connect."],
   "xcode run": ["anyone with access to the app's upload or notarization", "Would run the Apple toolchain command, which can upload or notarize the build."],
   "signing create-certificate": ["everyone who signs builds with this account", "Would create a signing certificate on the Apple account."],
@@ -322,7 +350,7 @@ export const cli = defineCli({
     developer: "Apple Developer portal: session, keys and Services IDs (status, keys, services)",
     review: "App Review: state of each version (status), and the Guideline 4.8 login check (login-services)",
     signing: "Long-lived CI signing: certificate, keychain, profiles, and certificate revocation",
-    store: "App Store review preparation (review-plan)",
+    store: "The App Store: send the newest build to review (release), pick its version number (next-version), check readiness (review-plan)",
     testflight: "TestFlight: plan and publish builds to beta groups",
     xcode: "Apple toolchain commands, behind an explicit mode gate",
   },

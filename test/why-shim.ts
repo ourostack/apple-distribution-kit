@@ -3,6 +3,7 @@ import { createCli as createCliCore, type CliDependencies, type CliIo } from "..
 // Commands other people see: the kit requires --why on each. Tests that exercise their behaviour pass it through here;
 // test/command-table.test.ts checks that the requirement itself holds.
 const OTHERS: readonly (readonly string[])[] = [
+  ["store", "release"],
   ["testflight", "publish"],
   ["xcode", "run"],
   ["signing", "create-certificate"],

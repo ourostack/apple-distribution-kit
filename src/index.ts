@@ -19,6 +19,8 @@ export {
   signAppStoreConnectJwt,
   smokeAppStoreConnect
 } from "./asc.js";
+export { nextVersion, releaseToAppStore } from "./app-store-release.js";
+export type { AppStoreRelease, AppStoreReleaseState } from "./app-store-release.js";
 export {
   LIVE_STATES,
   REJECTED_STATES,

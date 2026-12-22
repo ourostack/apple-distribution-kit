@@ -7,6 +7,7 @@ import { createPlan, type PlanMode } from "./plan.js";
 import { planStoreSubmission } from "./store.js";
 import { ascBaseUrl, getAppStoreConnect, smokeAppStoreConnect } from "./asc.js";
 import { readReviewStatusFromConfig, REVIEW_PLATFORMS, reviewTransition, type ReviewPlatform } from "./review.js";
+import { readNextVersionFromConfig, releaseToAppStoreFromConfig } from "./app-store-release.js";
 import { redactSecrets } from "./redaction.js";
 import { checkLoginServices, collectLoginServiceSources } from "./login-services.js";
 import { signingCommand, type SigningCliDependencies } from "./signing-cli.js";
@@ -39,6 +40,8 @@ export interface CliDependencies {
   smokeAppStoreConnect?: typeof smokeAppStoreConnect;
   getAppStoreConnect?: typeof getAppStoreConnect;
   readReviewStatus?: typeof readReviewStatusFromConfig;
+  releaseToAppStore?: typeof releaseToAppStoreFromConfig;
+  readNextVersion?: typeof readNextVersionFromConfig;
   executeXcodeCommand?: (argv: string[]) => Promise<RawCommandResult>;
   publishTestFlightRequests?: typeof publishTestFlightRequests;
   signing?: Partial<SigningCliDependencies>;
@@ -133,6 +136,25 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
     if (command === "store" && subcommand === "review-plan") {
       return storeReviewPlanCommand(io, json, args);
     }
+    if (command === "store" && subcommand === "release") {
+      return storeCommand(io, json, args, async (common) => {
+        const whatsNew = optionValue(args, "--whats-new");
+        const result = await (dependencies.releaseToAppStore ?? releaseToAppStoreFromConfig)({
+          ...common,
+          platform: (optionValue(args, "--platform") ?? "IOS") as ReviewPlatform,
+          first: args.includes("--first"),
+          rejectionHandled: args.includes("--rejection-handled"),
+          ...(whatsNew ? { whatsNew } : {})
+        });
+        return { result, line: result.summary };
+      });
+    }
+    if (command === "store" && subcommand === "next-version") {
+      return storeCommand(io, json, args, async (common) => {
+        const version = await (dependencies.readNextVersion ?? readNextVersionFromConfig)({ ...common, project: optionValue(args, "--project")! });
+        return { result: { version }, line: version };
+      });
+    }
     if (command === "testflight" && subcommand === "plan") {
       return testFlightPlanCommand(io, json, args);
     }
@@ -192,6 +214,25 @@ async function ascSmokeCommand(
       code: "asc_smoke_failed",
       message: (error as Error).message
     });
+  }
+}
+
+async function storeCommand(
+  io: CliIo,
+  json: boolean,
+  args: string[],
+  run: (common: { configPath: string; baseUrl: string | undefined; bundleId: string }) => Promise<{ result: unknown; line: string }>
+): Promise<number> {
+  try {
+    const { result, line } = await run({
+      configPath: optionValue(args, "--config") ?? discoverConfigPath({ env: process.env }),
+      baseUrl: ascBaseUrl(process.env),
+      bundleId: optionValue(args, "--bundle-id")!
+    });
+    io.stdout(json ? `${JSON.stringify({ ok: true, result }, null, 2)}\n` : `${line}\n`);
+    return 0;
+  } catch (error) {
+    return fail(io, json, EXIT.unavailable, { code: "app_store_failed", message: (error as Error).message });
   }
 }
 

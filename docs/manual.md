@@ -174,6 +174,47 @@ The TestFlight request builder covers the App Store Connect resources exposed by
 Apple's OpenAPI spec: beta groups, beta build localizations, build beta details,
 beta app review details/submissions, and build beta notifications.
 
+## Every green build reaches the App Store
+
+Once Apple has approved a version of an app, each TestFlight build goes to App Review by itself and goes live on approval. A newer build replaces one that is still waiting; one Apple is already reviewing is left alone, and the next run after it sends the newest build. Only App Review stops it.
+
+Add this file to the app as `.github/workflows/app-store.yml`:
+
+```yaml
+name: App Store
+on:
+  workflow_run: { workflows: [TestFlight], types: [completed] }
+  schedule: [{ cron: "23 * * * *" }]
+  workflow_dispatch:
+permissions: { contents: read, issues: write, actions: write }
+concurrency: { group: app-store, cancel-in-progress: false }
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # environment: <the one that holds the key, if any>
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ourostack/apple-distribution-kit/app-store@main
+        with:
+          bundle-id: app.example
+          key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          issuer-id: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          key-base64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+```
+
+And in the TestFlight build, take the version number from the kit and pass it to `xcodebuild` as `MARKETING_VERSION`. Apple closes a number once it is approved, so a project that keeps its own would stop after one release:
+
+```sh
+version="$(apple-distribution-kit store next-version --bundle-id app.example --project "$version")"
+```
+
+- **A rejection** opens an `app-review` issue in the app's repository and holds App Store releases until it closes, so a pull request with "Fixes #12" sends the newest build again. TestFlight carries on.
+- **Anything else Apple refuses**, such as a missing screenshot, opens a "stuck" issue. The action retries every hour and closes the issue when it works.
+- **What's New** comes from `version.whatsNew` in `distribution/app-store.json` when it is there, then from what the version already says, then a plain line.
+- **The first submission** is the app team's: `store release --first`.
+
+Taking a waiting build back may cost its place in Apple's queue, so many merges in a row can delay a release.
+
 ## App Review: watching and reading rejections
 
 While any version is with App Review, check its state at the start of every session and after every long wait, not only CI. Apple announces a rejection by email and in App Store Connect, so a rejection can sit unseen for hours: Spoonjoy's iOS 1.0 rejection went unnoticed for about eleven hours while agents watched CI.
