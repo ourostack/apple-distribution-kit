@@ -1477,7 +1477,7 @@ function testFlightManifest() {
   return {
     schemaVersion: 1,
     app: { name: "Spoonjoy", bundleId: "app.spoonjoy", primaryLocale: "en-US" },
-    team: { teamId: "TEAMID", providerPublicId: "9735080289" },
+    team: { teamId: "TEAMID", providerPublicId: "5550100289" },
     channels: [
       {
         id: "ios-testflight",

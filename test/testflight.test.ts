@@ -28,7 +28,7 @@ function manifest(overrides = {}) {
   return {
     schemaVersion: 1 as const,
     app: { name: "Spoonjoy", bundleId: "app.spoonjoy", primaryLocale: "en-US" },
-    team: { teamId: "743GT2AJ24", providerPublicId: "9735080289" },
+    team: { teamId: "743GT2AJ24", providerPublicId: "5550100289" },
     channels: [
       {
         id: "ios-testflight",
