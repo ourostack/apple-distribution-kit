@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { compareVersions, DEFAULT_WHATS_NEW, nextVersion, readNextVersionFromConfig, releaseToAppStore, releaseToAppStoreFromConfig } from "../src/app-store-release.js";
-import { AppStoreConnectError, type AppStoreConnectClient } from "../src/asc.js";
+import { AppStoreConnectError, createAppStoreConnectClient, type AppStoreConnectClient } from "../src/asc.js";
 import { createCli } from "./why-shim.ts";
 
 type Row = Record<string, unknown>;
 interface Store {
-  versions: { id: string; version: string; state: string; build?: string }[];
+  versions: { id: string; version: string; state: string; build?: string; releaseType?: string }[];
   builds?: { id: string; number: string; version?: string; uploaded: string }[];
   submissions?: { id: string; state: string; submittedDate?: string; items?: { id: string; version?: string; state?: string }[] }[];
   /** What a cancelled version becomes, and after how many reads. */
@@ -27,7 +27,7 @@ function fakeStore(store: Store) {
     if (path === "/v1/apps/APP/appStoreVersions") {
       if (pendingReads === 0) for (const version of store.versions) if (version.state.startsWith("WAITING")) version.state = store.cancel!.state;
       if (pendingReads >= 0) pendingReads -= 1;
-      return { data: store.versions.map(({ id, version, state }) => ({ id, attributes: { versionString: version, appStoreState: state } })) };
+      return { data: store.versions.map(({ id, version, state, releaseType }) => ({ id, attributes: { versionString: version, [state === "PROCESSING_FOR_DISTRIBUTION" ? "appVersionState" : "appStoreState"]: state, releaseType } })) };
     }
     if (path === "/v1/builds") {
       return {
@@ -42,7 +42,7 @@ function fakeStore(store: Store) {
       const attached = store.versions.find(({ id }) => id === build[1])?.build;
       return attached === "bad" ? "not a body" : { data: attached ? { id: attached } : null };
     }
-    if (path.endsWith("/appStoreVersionLocalizations")) return { data: [{ id: "L1", attributes: { whatsNew: store.words ?? null } }] };
+    if (path.endsWith("/appStoreVersionLocalizations")) return { data: [{ id: "L1", ...(store.words === undefined ? {} : { attributes: { whatsNew: store.words } }) }] };
     if (path === "/v1/reviewSubmissions") {
       return { data: (store.submissions ?? []).filter(({ state }) => query["filter[state]"]!.split(",").includes(state)).map(({ id, submittedDate }) => ({ id, attributes: { submittedDate } })) };
     }
@@ -85,12 +85,12 @@ describe("releaseToAppStore", () => {
     expect(fake.bodies[5]).toMatchObject({ attributes: { submitted: true } });
   });
 
-  it("keeps What's New someone already wrote, and prefers the text it is given", async () => {
+  it("keeps What's New someone already wrote, and fills in a language that has none with the text it is given", async () => {
     const store = (): Store => ({ versions: [live, { id: "V2", version: "1.0.1", state: "PREPARE_FOR_SUBMISSION" }], builds: [newer], words: "Written by hand" });
     const kept = fakeStore(store());
-    await run(kept);
-    expect(kept.bodies[1]).toMatchObject({ attributes: { whatsNew: "Written by hand" } });
-    const given = fakeStore(store());
+    await run(kept, { whatsNew: "Given" });
+    expect(kept.writes.join()).not.toContain("Localizations");
+    const given = fakeStore({ ...store(), words: null });
     await run(given, { whatsNew: "Given" });
     expect(given.bodies[1]).toMatchObject({ attributes: { whatsNew: "Given" } });
   });
@@ -108,7 +108,7 @@ describe("releaseToAppStore", () => {
   it("replaces a waiting build with a newer one", async () => {
     const fake = fakeStore({
       versions: [live, { id: "V2", version: "1.0.1", state: "WAITING_FOR_REVIEW", build: "B0" }], builds: [newer],
-      submissions: [{ id: "S1", state: "WAITING_FOR_REVIEW" }], cancel: { state: "DEVELOPER_REJECTED", reads: 2 }
+      submissions: [{ id: "S1", state: "WAITING_FOR_REVIEW", items: [{ id: "I1", version: "V2" }] }], cancel: { state: "DEVELOPER_REJECTED", reads: 2 }
     });
     await expect(run(fake)).resolves.toMatchObject({ state: "submitted", build: "20" });
     expect(fake.writes[0]).toBe("PATCH /v1/reviewSubmissions/S1");
@@ -125,9 +125,11 @@ describe("releaseToAppStore", () => {
     const reviewing = fakeStore({ versions: [live, { id: "V2", version: "1.0.1", state: "IN_REVIEW" }], builds: [newer] });
     await expect(run(reviewing)).resolves.toMatchObject({ state: "under-review", version: "1.0.1" });
     expect(reviewing.writes).toEqual([]);
+    // Apple's newer field, on its own.
+    await expect(run(fakeStore({ versions: [live, { id: "V2", version: "1.0.1", state: "PROCESSING_FOR_DISTRIBUTION" }], builds: [newer] }))).resolves.toMatchObject({ state: "under-review" });
     const raced = fakeStore({
       versions: [live, { id: "V2", version: "1.0.1", state: "WAITING_FOR_REVIEW", build: "B0" }], builds: [newer],
-      submissions: [{ id: "S1", state: "WAITING_FOR_REVIEW" }], cancel: { state: "IN_REVIEW", error: refused(409) }
+      submissions: [{ id: "S1", state: "WAITING_FOR_REVIEW", items: [{ id: "I1", version: "V2" }] }], cancel: { state: "IN_REVIEW", error: refused(409) }
     });
     await expect(run(raced)).resolves.toMatchObject({ state: "under-review" });
     expect(raced.writes).toEqual(["PATCH /v1/reviewSubmissions/S1"]);
@@ -135,7 +137,7 @@ describe("releaseToAppStore", () => {
 
   it("says so when Apple refuses to take a version back, or never does", async () => {
     const store = (cancel: Store["cancel"]): Store => ({
-      versions: [live, { id: "V2", version: "1.0.1", state: "WAITING_FOR_REVIEW", build: "B0" }], builds: [newer], submissions: [{ id: "S1", state: "WAITING_FOR_REVIEW" }], ...(cancel ? { cancel } : {})
+      versions: [live, { id: "V2", version: "1.0.1", state: "WAITING_FOR_REVIEW", build: "B0" }], builds: [newer], submissions: [{ id: "S1", state: "WAITING_FOR_REVIEW", items: [{ id: "I1", version: "V2" }] }], ...(cancel ? { cancel } : {})
     });
     await expect(run(fakeStore(store({ state: "", error: refused(403) })))).rejects.toThrow("refused 403");
     await expect(run(fakeStore(store({ state: "DEVELOPER_REJECTED", reads: 99 })))).rejects.toThrow(/within 5 minutes/);
@@ -145,7 +147,7 @@ describe("releaseToAppStore", () => {
     vi.useFakeTimers();
     const fake = fakeStore({
       versions: [live, { id: "V2", version: "1.0.1", state: "WAITING_FOR_REVIEW", build: "B0" }], builds: [newer],
-      submissions: [{ id: "S1", state: "WAITING_FOR_REVIEW" }], cancel: { state: "DEVELOPER_REJECTED", reads: 1 }
+      submissions: [{ id: "S1", state: "WAITING_FOR_REVIEW", items: [{ id: "I1", version: "V2" }] }], cancel: { state: "DEVELOPER_REJECTED", reads: 1 }
     });
     const done = releaseToAppStore(fake.client, { bundleId: "app.example", platform: "IOS" });
     await vi.runAllTimersAsync();
@@ -153,18 +155,51 @@ describe("releaseToAppStore", () => {
     await expect(done).resolves.toMatchObject({ state: "submitted" });
   });
 
-  it("stops at a rejection, then submits again once it was handled", async () => {
-    const store = (submittedDate?: string): Store => ({
-      versions: [live, { id: "V2", version: "1.0.1", state: "REJECTED", build: "B0" }], builds: [newer],
-      submissions: [{ id: "S1", state: "UNRESOLVED_ISSUES", ...(submittedDate ? { submittedDate } : {}), items: [{ id: "I1", version: "V2", state: "REJECTED" }] }]
+  it("holds a rejected version until a build made after the answer, unless the answer needed no build", async () => {
+    const answered = new Date("2026-12-22T09:00:00Z");
+    const attempt = async (extra: Partial<Parameters<typeof releaseToAppStore>[1]>, attached = "B0") => {
+      const fake = fakeStore({
+        versions: [live, { id: "V2", version: "1.0.1", state: "REJECTED", build: attached }], builds: [newer],
+        submissions: [{ id: "S1", state: "UNRESOLVED_ISSUES", items: [{ id: "I1", version: "V2", state: "REJECTED" }] }]
+      });
+      return { ...(await run(fake, extra)), writes: fake.writes };
+    };
+    await expect(attempt({})).resolves.toMatchObject({ state: "rejected", version: "1.0.1", build: "B0", writes: [] });
+    // Closing the issue comes before the fixed build: the rejected one, or one built before the answer, stays put.
+    await expect(attempt({ rejectionHandled: answered }, "B2")).resolves.toMatchObject({ state: "rejected", writes: [] });
+    await expect(attempt({ rejectionHandled: new Date("2026-12-22T11:00:00Z") })).resolves.toMatchObject({ state: "rejected", writes: [] });
+    const fixed = await attempt({ rejectionHandled: answered });
+    expect(fixed.state).toBe("submitted");
+    expect(fixed.writes.slice(-2)).toEqual(["PATCH /v1/reviewSubmissionItems/I1", "PATCH /v1/reviewSubmissions/S1"]);
+    await expect(attempt({ rejectionHandled: answered, sameBuild: true }, "B2")).resolves.toMatchObject({ state: "submitted" });
+  });
+
+  it("releases a version Apple approved for a manual release, and makes a waiting one automatic", async () => {
+    const approved = fakeStore({ versions: [live, { id: "V2", version: "1.0.1", state: "PENDING_DEVELOPER_RELEASE" }] });
+    await expect(run(approved)).resolves.toMatchObject({ state: "under-review", version: "1.0.1" });
+    expect(approved.writes).toEqual(["POST /v1/appStoreVersionReleaseRequests"]);
+    const waiting = fakeStore({ versions: [live, { id: "V2", version: "1.0.1", state: "WAITING_FOR_REVIEW", build: "B2", releaseType: "MANUAL" }], builds: [newer] });
+    await expect(run(waiting)).resolves.toMatchObject({ state: "waiting" });
+    expect(waiting.bodies).toMatchObject([{ attributes: { releaseType: "AFTER_APPROVAL" } }]);
+  });
+
+  it("sends only a build it was told may go public", async () => {
+    const fake = fakeStore({ versions: [live], builds: [older, newer] });
+    await expect(run(fake, { builds: ["10"] })).resolves.toMatchObject({ state: "up-to-date", build: "10" });
+    await expect(run(fake, { builds: ["20"] })).resolves.toMatchObject({ state: "submitted", build: "20" });
+  });
+
+  it("withdraws only the submission that holds this version, and never one that holds more", async () => {
+    const store = (items: { id: string; version?: string }[]): Store => ({
+      versions: [live, { id: "V2", version: "1.0.1", state: "WAITING_FOR_REVIEW", build: "B0" }], builds: [newer], cancel: { state: "DEVELOPER_REJECTED" },
+      submissions: [{ id: "S0", state: "WAITING_FOR_REVIEW", items: [{ id: "I0" }] }, { id: "S1", state: "WAITING_FOR_REVIEW", items }]
     });
-    const held = fakeStore(store("2026-12-21T00:00:00Z"));
-    await expect(run(held)).resolves.toMatchObject({ state: "rejected", version: "1.0.1", submittedDate: "2026-12-21T00:00:00Z" });
-    expect(held.writes).toEqual([]);
-    expect(await run(fakeStore(store()))).not.toHaveProperty("submittedDate");
-    const handled = fakeStore(store());
-    await expect(run(handled, { rejectionHandled: true })).resolves.toMatchObject({ state: "submitted" });
-    expect(handled.writes.slice(-2)).toEqual(["PATCH /v1/reviewSubmissionItems/I1", "PATCH /v1/reviewSubmissions/S1"]);
+    const fake = fakeStore(store([{ id: "I1", version: "V2" }]));
+    await run(fake);
+    expect(fake.writes.join()).not.toContain("S0");
+    const mixed = fakeStore(store([{ id: "I1", version: "V2" }, { id: "I2" }]));
+    await expect(run(mixed)).rejects.toThrow(/this would withdraw it too/);
+    expect(mixed.writes).toEqual([]);
   });
 
   it("finishes a run that added the version but never sent it", async () => {
@@ -206,6 +241,20 @@ describe("releaseToAppStore", () => {
   });
 });
 
+describe("what Apple refused", () => {
+  it.each([
+    [{ title: "Not ready", detail: "The version can't be submitted.", meta: { associatedErrors: { "/v1/x": [{ detail: "A screenshot is missing" }, { code: "BARE" }] } } }, "Not ready: The version can't be submitted.: A screenshot is missing"],
+    [{ code: "NOT_FOUND", title: "Not found", meta: {} }, "Not found"],
+    [{}, "Apple request failed"]
+  ])("is said in full: %j", async (error, message) => {
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ errors: [error] }), { status: 422 }));
+    const client = createAppStoreConnectClient({ auth: { keyId: "K", issuerId: "I", privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }) as string } });
+    await expect(client.get("/v1/apps")).rejects.toMatchObject({ message });
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("nextVersion", () => {
   it.each([
     ["1.0", [], "1.0"],
@@ -237,10 +286,11 @@ describe("the store commands", () => {
     const release = vi.fn(async () => ({ state: "waiting" as const, summary: "Already waiting." }));
     const cli = cliWith({ releaseToAppStore: release });
     await expect(cli.run("store", "release", "--bundle-id", "app.example", "--config", "c")).resolves.toEqual({ code: 0, text: "Already waiting.\n" });
-    expect(release).toHaveBeenLastCalledWith({ configPath: "c", baseUrl: undefined, bundleId: "app.example", platform: "IOS", first: false, rejectionHandled: false });
-    const json = await cli.run("store", "release", "--bundle-id", "app.example", "--platform", "MAC_OS", "--first", "--rejection-handled", "--whats-new", "New", "--json");
+    expect(release).toHaveBeenLastCalledWith({ configPath: "c", baseUrl: undefined, bundleId: "app.example", platform: "IOS", first: false, sameBuild: false });
+    const json = await cli.run("store", "release", "--bundle-id", "app.example", "--platform", "MAC_OS", "--first", "--same-build", "--builds", "10,20", "--rejection-handled", "2026-12-22T15:00:00Z", "--whats-new", "New", "--json");
     expect(JSON.parse(json.text)).toEqual({ ok: true, result: { state: "waiting", summary: "Already waiting." } });
-    expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ platform: "MAC_OS", first: true, rejectionHandled: true, whatsNew: "New" }));
+    expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ platform: "MAC_OS", first: true, sameBuild: true, builds: ["10", "20"], rejectionHandled: new Date("2026-12-22T15:00:00Z"), whatsNew: "New" }));
+    await expect(cli.run("store", "release", "--bundle-id", "app.example", "--rejection-handled", "soon")).resolves.toMatchObject({ code: 5, text: expect.stringContaining("is not a time") });
   });
 
   it("prints the next version alone, so a build script can use it", async () => {

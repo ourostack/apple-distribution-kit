@@ -225,10 +225,11 @@ async function parseResponse(response: Response): Promise<unknown> {
 
 function firstAppleError(parsed: unknown): { code: string; title: string } {
   if (isRecord(parsed) && Array.isArray(parsed.errors) && isRecord(parsed.errors[0])) {
-    return {
-      code: typeof parsed.errors[0].code === "string" ? parsed.errors[0].code : "apple_error",
-      title: typeof parsed.errors[0].title === "string" ? parsed.errors[0].title : "Apple request failed"
-    };
+    const { code, title, detail, meta } = parsed.errors[0];
+    // Apple says what is missing, such as a screenshot, only in the detail and in the errors tucked under meta.
+    const associated = isRecord(meta) && isRecord(meta.associatedErrors) ? Object.values(meta.associatedErrors).flat().filter(isRecord) : [];
+    const reasons = [title, detail, ...associated.map((error) => error.detail)].filter((text): text is string => typeof text === "string");
+    return { code: typeof code === "string" ? code : "apple_error", title: [...new Set(reasons)].join(": ") || "Apple request failed" };
   }
   return { code: "apple_error", title: "Apple request failed" };
 }

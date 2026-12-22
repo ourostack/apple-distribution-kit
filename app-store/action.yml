@@ -5,12 +5,12 @@ description: >-
 inputs:
   bundle-id: { description: "The app's bundle id", required: true }
   platforms: { description: "IOS, MAC_OS, or both with a space between", default: IOS }
-  listing: { description: "The listing file; its version.whatsNew, when there is one, becomes What's New", default: distribution/app-store.json }
-  testflight-workflow: { description: "The workflow that builds for TestFlight, run again when Apple needs a new version number", default: testflight.yml }
+  listing: { description: "The listing file; its version.whatsNew, when there is one, becomes What's New where a language has none", default: distribution/app-store.json }
+  build-tags: { description: "How the TestFlight workflow tags a published commit, up to the build number. Only builds tagged on main go public", default: testflight/ }
   key-id: { description: "App Store Connect API key id", required: true }
   issuer-id: { description: "App Store Connect API issuer id", required: true }
   key-base64: { description: "App Store Connect API key, base64", required: true }
-  github-token: { description: "Needs contents: read, issues: write and actions: write", default: "${{ github.token }}" }
+  github-token: { description: "Needs contents: read and issues: write", default: "${{ github.token }}" }
 runs:
   using: composite
   steps:
@@ -29,7 +29,8 @@ runs:
         BUNDLE_ID: ${{ inputs.bundle-id }}
         PLATFORMS: ${{ inputs.platforms }}
         LISTING: ${{ inputs.listing }}
-        TESTFLIGHT_WORKFLOW: ${{ inputs.testflight-workflow }}
+        BUILD_TAGS: ${{ inputs.build-tags }}
+        MAIN: origin/${{ github.event.repository.default_branch }}
         GH_TOKEN: ${{ inputs.github-token }}
         KIT: node ${{ github.action_path }}/../dist/cli.js
       run: ${{ github.action_path }}/run.sh

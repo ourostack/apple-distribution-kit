@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The App Store action's one step (action.yml). Needs gh, jq and node, which GitHub's runners have.
+# The App Store action's one step (action.yml). Needs git, gh, jq and node, which GitHub's runners have.
 # Anything that stops a release becomes one open issue labelled app-review, so it reaches the app's agents as work:
 # a rejection holds releases until its issue closes, and any other failure is retried and its issue closes by itself.
 set -euo pipefail
 umask 077
 
-WHY="Ari, 2026-12-22: 'keep the fixes flowing thru to app store'. Every green build goes to App Review once the app has been approved."
+WHY="This app sends every green build to the App Store once Apple has approved it once."
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_BASE64; do
@@ -15,62 +15,65 @@ printf '%s' "$ASC_KEY_BASE64" | base64 --decode > "$dir/key.p8"
 jq -n --arg key "$ASC_KEY_ID" --arg issuer "$ASC_ISSUER_ID" --arg path "$dir/key.p8" \
   '{keyId: $key, issuerId: $issuer, privateKeyPath: $path}' > "$dir/config.json"
 
-say() { echo "$*" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
-issues() { gh issue list -R "$GITHUB_REPOSITORY" --label app-review --state all --limit 200 --json number,state,title,body; }
-open_issue() { # open_issue TITLE BODY
-  gh label create app-review -R "$GITHUB_REPOSITORY" --color d93f0b --description "Something stopped an App Store release" 2>/dev/null || true
-  gh issue create -R "$GITHUB_REPOSITORY" --label app-review --title "$1" --body "$2"
-}
+builds="$(git tag --merged "$MAIN" --list "$BUILD_TAGS*" | sed -nE 's/.*[^0-9]([0-9]+)$/\1/p' | paste -sd, -)"
+[[ -n "$builds" ]] || { echo "::error::No $BUILD_TAGS<build number> tag on $MAIN. Check out with fetch-depth: 0, and have the TestFlight workflow tag each commit it publishes."; exit 1; }
+whats_new=""
+[[ ! -f "$LISTING" ]] || whats_new="$(jq -r '.version.whatsNew // empty | if type == "array" then join("\n") else . end' "$LISTING")"
 
 # shellcheck disable=SC2206 # KIT is "node <path>"
 kit=($KIT)
-whats_new="$(jq -r '.version.whatsNew // empty | if type == "array" then join("\n") else . end' "${LISTING:-}" 2>/dev/null || true)"
-release() { # release PLATFORM [FLAG]
-  "${kit[@]}" store release --bundle-id "$BUNDLE_ID" --platform "$1" --why "$WHY" --config "$dir/config.json" \
-    ${whats_new:+--whats-new "$whats_new"} ${2:+"$2"} --json
+release() { # release PLATFORM [FLAG...]
+  "${kit[@]}" store release --bundle-id "$BUNDLE_ID" --platform "$1" --builds "$builds" --why "$WHY" --config "$dir/config.json" \
+    ${whats_new:+--whats-new "$whats_new"} "${@:2}" --json
+}
+field() { jq -r ".result.$1 // \"\"" <<< "$answer"; }
+open_issue() { # open_issue TITLE BODY
+  gh label create app-review -R "$GITHUB_REPOSITORY" --force --color d93f0b --description "Something stopped an App Store release"
+  gh label create same-build -R "$GITHUB_REPOSITORY" --force --color c5def5 --description "The rejection was answered without a new build"
+  gh label create resubmitted -R "$GITHUB_REPOSITORY" --force --color c2e0c6 --description "This rejection was answered and sent again"
+  gh issue create -R "$GITHUB_REPOSITORY" --label app-review --title "$1" --body "$2"
 }
 
+issues="$(gh issue list -R "$GITHUB_REPOSITORY" --label app-review --state all --limit 200 --json number,state,title,body,closedAt,labels)"
 for platform in $PLATFORMS; do
   stuck="App Store release is stuck ($platform)"
+  stuck_number="$(jq -r --arg title "$stuck" 'map(select(.title == $title and .state == "OPEN")) | first // empty | .number' <<< "$issues")"
   ok=true
   answer="$(release "$platform")" || ok=false
-  if [[ "$ok" == true && "$(jq -r .result.state <<< "$answer")" == rejected ]]; then
-    marker="<!-- app-review $platform $(jq -r '.result | "\(.version) \(.submittedDate // "")"' <<< "$answer") -->"
-    found="$(issues | jq -r --arg marker "$marker" 'map(select(.body | contains($marker))) | first // empty | .state')"
-    case "$found" in
-      CLOSED) answer="$(release "$platform" --rejection-handled)" || ok=false ;;
-      "") open_issue "App Review rejected $platform $(jq -r .result.version <<< "$answer")" "$marker
-App Review rejected this version. Releases to the App Store wait until this issue is closed; TestFlight carries on.
+
+  if [[ "$ok" == true && "$(field state)" == rejected ]]; then
+    marker="<!-- app-review $platform $(field version) $(field build) -->"
+    issue="$(jq -c --arg marker "$marker" 'map(select((.body | contains($marker)) and all(.labels[]; .name != "resubmitted"))) | first // empty' <<< "$issues")"
+    if [[ -z "$issue" ]]; then
+      open_issue "App Review rejected $platform $(field version)" "$marker
+App Review rejected this version. App Store releases wait until this issue is closed; TestFlight carries on.
 
 1. Read the reason in App Store Connect, under App Review. Apple's API doesn't give it: [how to read it](https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#reading-app-reviews-reason).
-2. Fix it, in the app or in its listing. If only a reply to Apple is needed, reply there.
-3. Close this issue, for example with \"Fixes #\" in the pull request. The next run submits the newest build again." ;;
-    esac
-  fi
+2. Fix it, in the app or in its listing, or reply to Apple there if that is all it needs.
+3. Close this issue, for example with \"Fixes #\" in the pull request. The next build uploaded after that is sent.
 
-  if [[ "$ok" == false ]]; then
-    problem="$(jq -r '.error.message // .error.problem // empty' <<< "$answer" 2>/dev/null || true)"
-    echo "::warning::$platform: ${problem:-the kit failed; see the log above}"
-    [[ -n "$(issues | jq -r --arg title "$stuck" '.[] | select(.title == $title and .state == "OPEN") | .number')" ]] ||
-      open_issue "$stuck" "The newest TestFlight build could not be sent to App Review:
-
-> ${problem:-The kit failed without a message; see the run.}
-
-[The run](${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-}). It tries again every hour, and this issue closes by itself once it works."
-    continue
-  fi
-  say "$platform: $(jq -r .result.summary <<< "$answer")"
-  for number in $(issues | jq -r --arg title "$stuck" '.[] | select(.title == $title and .state == "OPEN") | .number'); do
-    gh issue close "$number" -R "$GITHUB_REPOSITORY" --comment "It works again: $(jq -r .result.summary <<< "$answer")"
-  done
-
-  # Once more, with a fresh version number. A failed or running build is left alone, so this can't loop.
-  if [[ "$(jq -r .result.state <<< "$answer")" == needs-build ]]; then
-    last="$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$TESTFLIGHT_WORKFLOW" --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')"
-    if [[ "$last" == "completed success" ]]; then
-      gh workflow run "$TESTFLIGHT_WORKFLOW" -R "$GITHUB_REPOSITORY" && say "$platform: started a new TestFlight build."
-    else
-      say "$platform: the last TestFlight run is \"$last\", so no new one was started."
+If the answer needs no new build (a listing fix or a reply), add the \`same-build\` label before you close it."
+    elif [[ "$(jq -r .state <<< "$issue")" == CLOSED ]]; then
+      flags=(--rejection-handled "$(jq -r .closedAt <<< "$issue")")
+      if jq -e 'any(.labels[]; .name == "same-build")' <<< "$issue" > /dev/null; then flags+=(--same-build); fi
+      answer="$(release "$platform" "${flags[@]}")" || ok=false
+      if [[ "$ok" == true && "$(field state)" == submitted ]]; then
+        gh issue edit "$(jq -r .number <<< "$issue")" -R "$GITHUB_REPOSITORY" --add-label resubmitted
+      fi
     fi
   fi
+
+  if [[ "$ok" == true && "$(field state)" != needs-build ]]; then
+    echo "$platform: $(field summary)" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    [[ -z "$stuck_number" ]] || gh issue close "$stuck_number" -R "$GITHUB_REPOSITORY" --comment "It works again: $(field summary)"
+    continue
+  fi
+  problem="$(jq -r '.error.message // .error.problem // .result.summary // empty' <<< "$answer" 2> /dev/null || true)"
+  problem="${problem:-The kit failed without a message; see the run.}"
+  echo "::warning::$platform: ${problem//$'\n'/ }"
+  [[ -n "$stuck_number" ]] || open_issue "$stuck" "The newest TestFlight build could not be sent to App Review:
+
+> $problem
+
+[The run](${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-}). It tries again every hour, and this issue closes by itself once it works."
 done

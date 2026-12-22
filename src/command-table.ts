@@ -47,9 +47,11 @@ const declared = [
     flags: {
       "bundle-id": flag("string", "The app's bundle id.", { required: true }),
       platform: flag("enum", "IOS or MAC_OS. Defaults to IOS.", { values: ["IOS", "MAC_OS"] }),
-      "whats-new": flag("string", "What's New text. Defaults to what the version already says, or a plain line."),
+      "whats-new": flag("string", "What's New for languages that have none yet. Defaults to a plain line."),
       first: flag("boolean", "Also submit an app Apple has never approved."),
-      "rejection-handled": flag("boolean", "The last rejection was answered, so submit again."),
+      builds: flag("string", "Only these build numbers may go public, with commas between. Defaults to every processed build."),
+      "rejection-handled": flag("string", "When the last rejection was answered, such as 2026-12-22T15:00:00Z. The next build uploaded after it is sent."),
+      "same-build": flag("boolean", "With --rejection-handled: the answer needed no new build, so send the same one again."),
       config,
     },
     output: "{ ok, result: { state, summary, version, build } }",

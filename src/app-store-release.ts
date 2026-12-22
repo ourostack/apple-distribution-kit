@@ -5,10 +5,10 @@ import { LIVE_STATES, REJECTED_STATES, RELEASING_STATES, type ReviewPlatform } f
  * Keeps the App Store on the newest TestFlight build. Once an app has had one version approved, `releaseToAppStore`
  * sends the newest build to App Review with automatic release, and replaces a build that is still waiting. It is safe
  * to run at any time: it reads where things stand and does only what is left. App Review stops it in two places: a
- * version under review is left alone, and a rejected one waits until the caller says the rejection was handled.
+ * version under review is left alone, and a rejected one waits for a build made after the rejection was answered.
  */
 const WAITING = ["WAITING_FOR_REVIEW"];
-const UNDER_REVIEW = ["IN_REVIEW", "PENDING_DEVELOPER_RELEASE", "WAITING_FOR_EXPORT_COMPLIANCE", ...RELEASING_STATES];
+const UNDER_REVIEW = ["IN_REVIEW", "WAITING_FOR_EXPORT_COMPLIANCE", ...RELEASING_STATES];
 // READY_FOR_REVIEW is added to a submission that nobody sent yet, so a run that stopped half way finishes from here.
 const EDITABLE = ["PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "DEVELOPER_REJECTED", ...REJECTED_STATES];
 const APPROVED_ONCE = [...LIVE_STATES, "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE", "DEVELOPER_REMOVED_FROM_SALE"];
@@ -27,11 +27,9 @@ export interface AppStoreRelease {
   summary: string;
   version?: string;
   build?: string;
-  /** When the rejected submission was sent: a new rejection has a new date. */
-  submittedDate?: string;
 }
 
-interface Version { id: string; version: string; state: string }
+interface Version { id: string; version: string; state: string; releaseType: string }
 interface Build { id: string; number: string; version: string; uploaded: number }
 
 export function compareVersions(a: string, b: string): number {
@@ -61,11 +59,16 @@ export function nextVersion(project: string, versions: readonly { version: strin
 export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   bundleId: string;
   platform: ReviewPlatform;
+  /** What's New for the languages that have none yet. */
   whatsNew?: string;
+  /** The build numbers that may go public. Every processed build, when left out. */
+  builds?: readonly string[];
   /** Submit an app that has never been approved. */
   first?: boolean;
-  /** The last rejection was answered (a fixed build or listing), so submit again. */
-  rejectionHandled?: boolean;
+  /** When the last rejection was answered. A build uploaded after this is sent. */
+  rejectionHandled?: Date;
+  /** The rejection was answered without a new build (a listing fix, a reply to Apple), so the same one may go again. */
+  sameBuild?: boolean;
   sleep?: (ms: number) => Promise<void>;
 }): Promise<AppStoreRelease> {
   const sleep = input.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -76,10 +79,15 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
     return { state: "not-approved-yet", summary: "App Review has not approved a version of this app yet, so nothing was sent. Make the first submission with --first." };
   }
 
+  const approved = versions.find(({ state }) => state === "PENDING_DEVELOPER_RELEASE");
+  if (approved) {
+    await client.request({ method: "POST", path: "/v1/appStoreVersionReleaseRequests", body: { data: { type: "appStoreVersionReleaseRequests", relationships: { appStoreVersion: ref("appStoreVersions", approved.id) } } } });
+    return { state: "under-review", version: approved.version, summary: `Apple approved ${approved.version}, and it was waiting for someone to release it, so it was released.` };
+  }
   const underReview = versions.find(({ state }) => UNDER_REVIEW.includes(state));
   if (underReview) return leftAlone(underReview);
 
-  const build = (await readBuilds(client, appId, platform))[0];
+  const build = (await readBuilds(client, appId, platform)).find(({ number }) => input.builds?.includes(number) ?? true);
   if (!build) return { state: "up-to-date", summary: "There is no processed TestFlight build to send." };
   const live = versions.filter(({ state }) => APPROVED_ONCE.includes(state)).sort((a, b) => compareVersions(a.version, b.version)).at(-1);
   if (live && compareVersions(build.version, live.version) <= 0) {
@@ -89,16 +97,21 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   }
 
   let open = versions.find(({ state }) => [...EDITABLE, ...WAITING].includes(state));
-  if (open && REJECTED_STATES.includes(open.state) && !input.rejectionHandled) {
-    const [submission] = await submissions(client, appId, platform, "UNRESOLVED_ISSUES");
-    const submittedDate = attributes(submission).submittedDate;
-    return {
-      state: "rejected", version: open.version, ...(typeof submittedDate === "string" ? { submittedDate } : {}),
-      summary: `App Review rejected ${open.version} (${open.state}). Read the reason, fix it, then submit again with --rejection-handled.`
-    };
+  if (open && REJECTED_STATES.includes(open.state)) {
+    const rejectedBuild = await attachedBuild(client, open.id);
+    const answered = input.rejectionHandled && (input.sameBuild || (build.id !== rejectedBuild && build.uploaded > input.rejectionHandled.getTime()));
+    if (!answered) {
+      return {
+        state: "rejected", version: open.version, ...(rejectedBuild ? { build: rejectedBuild } : {}),
+        summary: input.rejectionHandled
+          ? `App Review rejected ${open.version}. That was answered, so the next build uploaded from now on is sent.`
+          : `App Review rejected ${open.version} (${open.state}). Read the reason and fix it, then pass when you did as --rejection-handled.`
+      };
+    }
   }
   if (open && WAITING.includes(open.state)) {
     if ((await attachedBuild(client, open.id)) === build.id) {
+      if (open.releaseType === "MANUAL") await patch(client, "appStoreVersions", open.id, { releaseType: "AFTER_APPROVAL" });
       return { state: "waiting", version: open.version, build: build.number, summary: `${open.version} (${build.number}) is already waiting for review.` };
     }
     const settled = await withdraw(client, appId, platform, open.id, sleep);
@@ -111,11 +124,11 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
     body: { data: { type: "appStoreVersions", attributes: { platform, versionString: build.version, releaseType: "AFTER_APPROVAL" }, relationships: { app: ref("apps", appId) } } }
   }));
   await patch(client, "appStoreVersions", versionId, { versionString: build.version, releaseType: "AFTER_APPROVAL" }, { build: ref("builds", build.id) });
-  // Apple refuses What's New on an app's first version, and requires it in every language after that.
+  // Apple refuses What's New on an app's first version, and requires it in every language after that. What someone
+  // already wrote stays, so a translation is never replaced.
   if (live) {
     for (const words of list(await client.get(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations`, { limit: "50" }))) {
-      const whatsNew = input.whatsNew ?? (attributes(words).whatsNew || DEFAULT_WHATS_NEW);
-      await patch(client, "appStoreVersionLocalizations", String(words.id), { whatsNew });
+      if (!attributes(words).whatsNew) await patch(client, "appStoreVersionLocalizations", String(words.id), { whatsNew: input.whatsNew ?? DEFAULT_WHATS_NEW });
     }
   }
   await submit(client, appId, platform, versionId);
@@ -138,9 +151,10 @@ function leftAlone({ version, state }: Version): AppStoreRelease {
 
 /** Takes a waiting version back so its build can change. Apple may start the review first; then the version stays with it. */
 async function withdraw(client: AppStoreConnectClient, appId: string, platform: ReviewPlatform, versionId: string, sleep: (ms: number) => Promise<void>): Promise<Version> {
-  for (const submission of await submissions(client, appId, platform, "WAITING_FOR_REVIEW")) {
+  for (const { id } of await submissions(client, appId, platform, "WAITING_FOR_REVIEW")) {
+    if (!(await itemsForVersion(client, String(id), versionId, "withdraw"))) continue;
     try {
-      await patch(client, "reviewSubmissions", String(submission.id), { canceled: true });
+      await patch(client, "reviewSubmissions", String(id), { canceled: true });
     } catch (error) {
       if (!(error instanceof AppStoreConnectError && error.status === 409)) throw error;
     }
@@ -159,11 +173,7 @@ async function submit(client: AppStoreConnectClient, appId: string, platform: Re
     method: "POST", path: "/v1/reviewSubmissions",
     body: { data: { type: "reviewSubmissions", attributes: { platform }, relationships: { app: ref("apps", appId) } } }
   }));
-  const items = open ? list(await client.get(`/v1/reviewSubmissions/${id}/items`, { include: "appStoreVersion" })) : [];
-  const mine = items.filter((item) => related(item, "appStoreVersion") === versionId);
-  if (mine.length < items.length) {
-    throw new Error(`Review submission ${id} also holds something that is not this version, and submitting would send it too. Submit or remove it in App Store Connect, then run this again.`);
-  }
+  const mine = (open && (await itemsForVersion(client, id, versionId, "send"))) || [];
   if (mine.length === 0) {
     await client.request({ method: "POST", path: "/v1/reviewSubmissionItems", body: { data: { type: "reviewSubmissionItems", relationships: { reviewSubmission: ref("reviewSubmissions", id), appStoreVersion: ref("appStoreVersions", versionId) } } } });
   }
@@ -171,6 +181,20 @@ async function submit(client: AppStoreConnectClient, appId: string, platform: Re
     await patch(client, "reviewSubmissionItems", String(item.id), { resolved: true });
   }
   await patch(client, "reviewSubmissions", id, { submitted: true });
+}
+
+/**
+ * The items of a submission that are this version, or undefined when it holds only other things and is being withdrawn.
+ * A submission that would take something else along is refused.
+ */
+async function itemsForVersion(client: AppStoreConnectClient, id: string, versionId: string, doing: "send" | "withdraw"): Promise<JsonRecord[] | undefined> {
+  const items = list(await client.get(`/v1/reviewSubmissions/${id}/items`, { include: "appStoreVersion" }));
+  const mine = items.filter((item) => related(item, "appStoreVersion") === versionId);
+  if (doing === "withdraw" && mine.length === 0) return undefined;
+  if (mine.length < items.length) {
+    throw new Error(`Review submission ${id} also holds something that is not this version, and this would ${doing} it too. Submit or remove it in App Store Connect; then this works again.`);
+  }
+  return mine;
 }
 
 async function findApp(client: AppStoreConnectClient, bundleId: string): Promise<string> {
@@ -181,7 +205,7 @@ async function findApp(client: AppStoreConnectClient, bundleId: string): Promise
 
 async function readVersions(client: AppStoreConnectClient, appId: string, platform?: ReviewPlatform): Promise<Version[]> {
   return list(await client.get(`/v1/apps/${appId}/appStoreVersions`, { limit: "200", ...(platform ? { "filter[platform]": platform } : {}) }))
-    .map((raw) => ({ id: String(raw.id), version: String(attributes(raw).versionString), state: String(attributes(raw).appStoreState) }));
+    .map((raw) => ({ id: String(raw.id), version: String(attributes(raw).versionString), state: String(attributes(raw).appStoreState ?? attributes(raw).appVersionState), releaseType: String(attributes(raw).releaseType) }));
 }
 
 /** Processed builds the App Store can take, newest first. An internal-only TestFlight build can't go to review. */

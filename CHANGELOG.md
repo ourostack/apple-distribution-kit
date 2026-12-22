@@ -9,7 +9,7 @@
 
 ## Unreleased
 
-- `store release`, `store next-version` and the `app-store` GitHub action send every green TestFlight build to App Review once an app has been approved, with automatic release. A newer build replaces one still waiting, and a rejection becomes an issue in the app's repository. See the manual, "Every green build reaches the App Store".
+- `store release`, `store next-version` and the `app-store` GitHub action send every green TestFlight build to App Review once an app has been approved, with automatic release. A newer build replaces one still waiting, and a rejection becomes an issue in the app's repository. App Store Connect errors now carry Apple's own detail, such as which screenshot is missing. See the manual, "Every green build reaches the App Store".
 - `review status` warns when no countries are chosen for an app, and its JSON carries `hasAvailability`. Apple approves such an app and calls it live, but its App Store page is a 404.
 - CI's npm audit runs through `scripts/audit-allowance.cjs`, which lets an advisory with no fixed version through `audit-allowance.json` for an exact package version until a set date: today picomatch's ReDoS ([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)), until 2026-12-17. Any other advisory, or an expired or incomplete allowance, still fails.
 - The command list and `--help` come from one command table (`src/command-table.ts`), rendered by the vendored Ouro AX kit (`src/ouro-ax/`). `--help --json` is machine-readable and lists every command with its effect.
