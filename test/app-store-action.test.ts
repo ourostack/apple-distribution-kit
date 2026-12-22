@@ -21,7 +21,7 @@ async function runAction(input: { answers: { result?: object; error?: object }[]
   };
   await tool("kit", `n=$(grep -c '^kit store' "${calls}"); f="${directory}/answer-$((n - 1))"; cat "$f"; ! grep -q '"error"' "$f"`);
   await tool("gh", `case "$1 $2" in "issue list") ${input.issuesFail ? "exit 1" : `cat "${directory}/issues"`} ;; "api graphql") echo "${input.closedBy ?? ""}" ;; esac`);
-  await tool("git", `case "$*" in *cat-file*) ;; *--contains*) printf '%b' "${input.fixedTags ?? ""}" ;; *) printf '%b' "${input.tags ?? "testflight/9\\ntestflight/20\\ntestflight/old-3\\n"}" ;; esac`);
+  await tool("git", `case "$*" in *cat-file*unknown*) exit 1 ;; *cat-file*) ;; *--contains*) printf '%b' "${input.fixedTags ?? ""}" ;; *) printf '%b' "${input.tags ?? "testflight/9\\ntestflight/20\\ntestflight/old-3\\n"}" ;; esac`);
   const env = {
     PATH: `${directory}:${process.env.PATH}`, KIT: join(directory, "kit"), BUNDLE_ID: "app.example", PLATFORMS: "IOS", LISTING: join(directory, "listing.json"),
     BUILD_TAGS: "testflight/", MAIN: "origin/main", GITHUB_REPOSITORY: "example/app", ASC_KEY_ID: "K", ASC_ISSUER_ID: "I", ASC_KEY_BASE64: "a2V5"
@@ -70,6 +70,8 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     const notBuiltYet = await runAction({ answers: [rejected, rejected], issues: [rejection("CLOSED")], closedBy: "abc123" });
     expect(notBuiltYet.asked).toMatch(/--builds 0 [\s\S]*--rejection-handled/);
     expect(notBuiltYet.asked).not.toMatch(/issue (create|edit)/);
+    const unreadable = await runAction({ answers: [rejected, rejected], issues: [rejection("CLOSED")], closedBy: "unknown", fixedTags: "testflight/20\\n" });
+    expect(unreadable.asked).toMatch(/--builds 0 /);
   });
 
   it("never reuses an answer for a second rejection, and closes an issue answered in App Store Connect", async () => {

@@ -33,14 +33,14 @@ release() { # release PLATFORM BUILDS [FLAG...]
     ${whats_new:+--whats-new "$whats_new"} "${@:3}" --json
 }
 field() { jq -r ".result.$1 // \"\"" <<< "$answer"; }
-# The commit that closed an issue, or nothing when a person or agent closed it by hand.
+# The commit that closed an issue, nothing when it was closed by hand, or "unknown" when GitHub won't say which commit.
 closing_commit() { # closing_commit NUMBER
   # shellcheck disable=SC2016 # GraphQL's variables, not the shell's
   gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" -F number="$1" -f query='
     query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) {
       timelineItems(itemTypes: CLOSED_EVENT, last: 1) { nodes { ... on ClosedEvent { closer {
         ... on Commit { oid } ... on PullRequest { mergeCommit { oid } } } } } } } } }' \
-    --jq '.data.repository.issue.timelineItems.nodes[0].closer | .oid // .mergeCommit.oid // empty'
+    --jq '.data.repository.issue.timelineItems.nodes[0].closer | if . == null then empty else .oid // .mergeCommit.oid // "unknown" end'
 }
 open_issue() { # open_issue TITLE BODY
   gh label create app-review -R "$GITHUB_REPOSITORY" --force --color d93f0b --description "Something stopped an App Store release"
@@ -72,8 +72,12 @@ App Review rejected this version. App Store releases wait until this issue is cl
     elif [[ "$(jq -r .state <<< "$issue")" == CLOSED ]]; then
       fix="$(closing_commit "$(jq -r .number <<< "$issue")")"
       fixed_builds="$all_builds"
-      if [[ -n "$fix" ]] && git cat-file -e "$fix^{commit}" 2> /dev/null; then fixed_builds="$(tagged --contains "$fix")"; fi
-      # 0 is no build's number: with no fixed build yet, the kit says it is waiting for one.
+      if [[ -n "$fix" ]]; then
+        # 0 is no build's number: with no fixed build yet, or a commit this clone doesn't have, the kit says it waits.
+        fixed_builds=0
+        if git cat-file -e "$fix^{commit}" 2> /dev/null; then fixed_builds="$(tagged --contains "$fix")"; fi
+        echo "Only a build that contains $fix is sent. To send the newest build instead, reopen the issue and close it by hand."
+      fi
       answer="$(release "$platform" "${fixed_builds:-0}" --rejection-handled)" || ok=false
     fi
   fi

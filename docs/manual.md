@@ -196,7 +196,7 @@ on:
   workflow_run: { workflows: [TestFlight], types: [completed] }
   schedule: [{ cron: "23 * * * *" }]
   workflow_dispatch:
-permissions: { contents: read, issues: write }
+permissions: { contents: read, issues: write, pull-requests: read }
 concurrency: { group: app-store, cancel-in-progress: false }
 jobs:
   release:
