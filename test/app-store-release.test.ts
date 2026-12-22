@@ -264,6 +264,10 @@ describe("the store commands", () => {
     vi.stubGlobal("fetch", fetch);
     await expect(releaseToAppStoreFromConfig({ configPath, bundleId: "app.example", platform: "IOS" })).resolves.toMatchObject({ state: "not-approved-yet" });
     await expect(readNextVersionFromConfig({ configPath, bundleId: "app.example", project: "1.0" })).resolves.toBe("1.0");
+    const cli = cliWith({});
+    const common = ["--bundle-id", "app.example", "--config", configPath];
+    await expect(cli.run("store", "release", ...common)).resolves.toMatchObject({ code: 0, text: expect.stringContaining("has not approved a version") });
+    await expect(cli.run("store", "next-version", ...common, "--project", "1.0")).resolves.toEqual({ code: 0, text: "1.0\n" });
     vi.unstubAllGlobals();
     await rm(directory, { recursive: true });
   });
