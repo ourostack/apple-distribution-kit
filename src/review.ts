@@ -11,7 +11,7 @@ export type ReviewPlatform = "IOS" | "MAC_OS";
 
 export const REVIEW_PLATFORMS: readonly ReviewPlatform[] = ["IOS", "MAC_OS"];
 export const REJECTED_STATES: readonly string[] = ["REJECTED", "METADATA_REJECTED", "INVALID_BINARY"];
-export const RELEASING_STATES: readonly string[] = ["PENDING_APPLE_RELEASE", "PROCESSING_FOR_APP_STORE", "ACCEPTED"];
+export const RELEASING_STATES: readonly string[] = ["PENDING_APPLE_RELEASE", "PROCESSING_FOR_APP_STORE", "PROCESSING_FOR_DISTRIBUTION", "ACCEPTED"];
 export const LIVE_STATES: readonly string[] = ["READY_FOR_SALE", "READY_FOR_DISTRIBUTION"];
 
 export interface ReviewVersionStatus {
