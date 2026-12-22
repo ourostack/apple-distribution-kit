@@ -61,6 +61,8 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   platform: ReviewPlatform;
   /** What's New for the languages that have none yet. */
   whatsNew?: string;
+  /** The version `whatsNew` was written for: any other gets the plain line. Every version, when left out. */
+  whatsNewFor?: string;
   /** The build numbers that may go public. Every processed build, when left out. */
   builds?: readonly string[];
   /** Submit an app that has never been approved. */
@@ -123,8 +125,9 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   // Apple refuses What's New on an app's first version, and requires it in every language after that. What someone
   // already wrote stays, so a translation is never replaced.
   if (live) {
+    const whatsNew = input.whatsNewFor === undefined || input.whatsNewFor === build.version ? input.whatsNew : undefined;
     for (const words of list(await client.get(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations`, { limit: "50" }))) {
-      if (!attributes(words).whatsNew) await patch(client, "appStoreVersionLocalizations", String(words.id), { whatsNew: input.whatsNew ?? DEFAULT_WHATS_NEW });
+      if (!attributes(words).whatsNew) await patch(client, "appStoreVersionLocalizations", String(words.id), { whatsNew: whatsNew ?? DEFAULT_WHATS_NEW });
     }
   }
   await submit(client, appId, platform, versionId);

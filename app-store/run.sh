@@ -24,13 +24,15 @@ tagged() {
 all_builds="$(tagged)"
 [[ -n "$all_builds" ]] || { echo "::error::No $BUILD_TAGS<build number> tag on $MAIN. Check out with fetch-depth: 0, and have the TestFlight workflow tag each commit it publishes."; exit 1; }
 whats_new=""
+whats_new_for=""
 [[ ! -f "$LISTING" ]] || whats_new="$(jq -r '.version.whatsNew // empty | if type == "array" then join("\n") else . end' "$LISTING")"
+[[ ! -f "$LISTING" ]] || whats_new_for="$(jq -r '.version.versionString // empty' "$LISTING")"
 
 # shellcheck disable=SC2206 # KIT is "node <path>"
 kit=($KIT)
 release() { # release PLATFORM BUILDS [FLAG...]
   "${kit[@]}" store release --bundle-id "$BUNDLE_ID" --platform "$1" --builds "$2" --why "$WHY" --config "$dir/config.json" \
-    ${whats_new:+--whats-new "$whats_new"} "${@:3}" --json
+    ${whats_new:+--whats-new "$whats_new"} ${whats_new_for:+--whats-new-for "$whats_new_for"} "${@:3}" --json
 }
 field() { jq -r ".result.$1 // \"\"" <<< "$answer"; }
 # The commit that closed an issue, nothing when it was closed by hand, or "unknown" when GitHub won't say which commit.

@@ -93,6 +93,12 @@ describe("releaseToAppStore", () => {
     const given = fakeStore({ ...store(), words: null });
     await run(given, { whatsNew: "Given" });
     expect(given.bodies[1]).toMatchObject({ attributes: { whatsNew: "Given" } });
+    const forThis = fakeStore({ ...store(), words: null });
+    await run(forThis, { whatsNew: "Given", whatsNewFor: "1.0.1" });
+    expect(forThis.bodies[1]).toMatchObject({ attributes: { whatsNew: "Given" } });
+    const forAnother = fakeStore({ ...store(), words: null });
+    await run(forAnother, { whatsNew: "Given", whatsNewFor: "1.0" });
+    expect(forAnother.bodies[1]).toMatchObject({ attributes: { whatsNew: DEFAULT_WHATS_NEW } });
   });
 
   it("sends nothing for an app Apple has never approved, unless asked for the first submission", async () => {
@@ -292,9 +298,9 @@ describe("the store commands", () => {
     const cli = cliWith({ releaseToAppStore: release });
     await expect(cli.run("store", "release", "--bundle-id", "app.example", "--config", "c")).resolves.toEqual({ code: 0, text: "Already waiting.\n" });
     expect(release).toHaveBeenLastCalledWith({ configPath: "c", baseUrl: undefined, bundleId: "app.example", platform: "IOS", first: false, rejectionHandled: false });
-    const json = await cli.run("store", "release", "--bundle-id", "app.example", "--platform", "MAC_OS", "--first", "--builds", "10,20", "--rejection-handled", "--whats-new", "New", "--json");
+    const json = await cli.run("store", "release", "--bundle-id", "app.example", "--platform", "MAC_OS", "--first", "--builds", "10,20", "--rejection-handled", "--whats-new", "New", "--whats-new-for", "1.1", "--json");
     expect(JSON.parse(json.text)).toEqual({ ok: true, result: { state: "waiting", summary: "Already waiting." } });
-    expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ platform: "MAC_OS", first: true, builds: ["10", "20"], rejectionHandled: true, whatsNew: "New" }));
+    expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ platform: "MAC_OS", first: true, builds: ["10", "20"], rejectionHandled: true, whatsNew: "New", whatsNewFor: "1.1" }));
   });
 
   it("prints the next version alone, so a build script can use it", async () => {
