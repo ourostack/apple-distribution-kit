@@ -8,7 +8,8 @@ import { repeatedOnAppStore } from "../src/screenshots.js";
 import { createCli } from "./why-shim.ts";
 
 // The pictures that were on the App Store, made small. duo-november is Spoonjoy's iPhone Duo set that showed two
-// pictures twice; dark is three of Drift Remote's, different screens that are all nearly black.
+// pictures twice; dark is three of Drift Remote's, different screens that are all nearly black; pages is two of Ouro
+// MD's, different white pages in the same blue frame.
 const fixtures = fileURLToPath(new URL("fixtures/screenshots", import.meta.url));
 const duo = ["inner-01-unfold.png", "inner-02-tabletop.png", "outer-01-unfold.png", "outer-02-tabletop.png"];
 const repeats = ["inner-01-unfold.png and outer-01-unfold.png", "inner-02-tabletop.png and outer-02-tabletop.png"];
@@ -20,10 +21,10 @@ async function run(...argv: string[]) {
 }
 
 describe("review screenshots", () => {
-  it("fails the Duo set that showed two pictures at two sizes, and passes dark pictures of different screens", async () => {
+  it("fails the Duo set that showed two pictures at two sizes, and passes dark pictures of different screens and different pages in one frame", async () => {
     expect(await run("--root", fixtures)).toEqual({
       code: 1, stderr: "",
-      stdout: `dark: 3 screenshots, all different\n${repeats.map((pair) => `FAIL duo-november: ${pair} show the same picture\n`).join("")}`
+      stdout: `dark: 3 screenshots, all different\n${repeats.map((pair) => `FAIL duo-november: ${pair} show the same picture\n`).join("")}pages: 2 screenshots, all different\n`
     });
   });
 

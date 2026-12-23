@@ -7,13 +7,17 @@ import type { AppStoreConnectClient } from "./asc.js";
  * Every App Store screenshot set shows different pictures. Spoonjoy's iPhone Duo listing once carried two pictures
  * twice, each at the inner screen's size and again at the outer's, because App Store Connect keeps both in one set.
  *
- * Pictures are compared as 48x48 colour thumbnails, so size and shape make no difference: the mean difference of
- * their colours, as a share of how much the colours vary within them, so dark pictures aren't all alike. That listing's
- * repeats score 0.06 and 0.11 (test/fixtures/screenshots/duo-november). The closest pair a person tells apart, over
- * every listing of ours on 2026-12-23, scores 0.17.
+ * Pictures are compared as 48x48 colour thumbnails, so size and shape make no difference, and a repeat must match twice:
+ * - in colour: the mean difference, as a share of how much the colours vary, so dark pictures aren't all alike. That
+ *   listing's repeats score 0.06 and 0.11.
+ * - in pattern: 1 less the mean structural similarity (SSIM) of 8x8 tiles, so two white pages in one frame aren't alike
+ *   either. The repeats score up to 0.25, and Ouro MD's plan and stall list, 0.07 apart in colour, score 0.31.
+ * The pictures are in test/fixtures/screenshots.
  */
 const SIDE = 48;
-const SAME_PICTURE = 0.15;
+const TILE = 8;
+const SAME_COLOUR = 0.15;
+const SAME_PATTERN = 0.28;
 
 export interface Screenshot { name: string; png: Buffer }
 
@@ -41,14 +45,34 @@ function contrast(cells: Float64Array): number {
   return Math.sqrt(mean(cells.map((value, index) => (value - middle[index % 3]!) ** 2)));
 }
 
+/** A thumbnail's brightness, tile by tile. */
+function tiles(cells: Float64Array): Float64Array[] {
+  const across = SIDE / TILE;
+  const cut = Array.from({ length: across ** 2 }, () => new Float64Array(TILE ** 2));
+  for (let cell = 0; cell < SIDE ** 2; cell += 1) {
+    const [x, y] = [cell % SIDE, Math.floor(cell / SIDE)];
+    cut[Math.floor(y / TILE) * across + Math.floor(x / TILE)]![(y % TILE) * TILE + (x % TILE)] = mean(cells.subarray(cell * 3, cell * 3 + 3));
+  }
+  return cut;
+}
+
+/** SSIM of two tiles, with its usual constants for 8-bit pictures. */
+function similarity(a: Float64Array, b: Float64Array): number {
+  const [middleA, middleB] = [mean(a), mean(b)];
+  const together = (x: Float64Array, middleX: number, y: Float64Array, middleY: number) => mean(x.map((value, index) => (value - middleX) * (y[index]! - middleY)));
+  return ((2 * middleA * middleB + 6.5) * (2 * together(a, middleA, b, middleB) + 58.5))
+    / ((middleA ** 2 + middleB ** 2 + 6.5) * (together(a, middleA, a, middleA) + together(b, middleB, b, middleB) + 58.5));
+}
+
 /** The pairs in one set that a person would take for the same picture, as "a and b". */
 export function repeatedScreenshots(set: readonly Screenshot[]): string[] {
   const seen = set.map(({ name, png }) => {
     const cells = thumbnail(png);
-    return { name, cells, contrast: contrast(cells) };
+    return { name, cells, contrast: contrast(cells), tiles: tiles(cells) };
   });
   return seen.flatMap((a, index) => seen.slice(index + 1)
-    .filter((b) => mean(a.cells.map((value, cell) => Math.abs(value - b.cells[cell]!))) <= (SAME_PICTURE * (a.contrast + b.contrast)) / 2)
+    .filter((b) => mean(a.cells.map((value, cell) => Math.abs(value - b.cells[cell]!))) <= (SAME_COLOUR * (a.contrast + b.contrast)) / 2
+      && 1 - mean(Float64Array.from(a.tiles, (tile, at) => similarity(tile, b.tiles[at]!))) <= SAME_PATTERN)
     .map((b) => `${a.name} and ${b.name}`));
 }
 
