@@ -217,7 +217,8 @@ Every input is described in [`app-store/action.yml`](../app-store/action.yml), s
 
 - **A rejection** opens an `app-review` issue in the app's repository and holds App Store releases until it closes. Closed by a pull request ("Fixes #12"), it sends the first build that contains that pull request. Closed by hand, it sends the newest build, which suits a listing fix or a reply to Apple. TestFlight carries on throughout.
 - **Anything else Apple refuses**, such as a missing screenshot, opens a "stuck" issue with Apple's reason. The action retries every hour and closes the issue when it works.
-- **What's New** keeps what someone wrote. A language that has none gets `version.whatsNew` from `distribution/app-store.json` when `version.versionString` there is the version being sent, so old notes never repeat. Otherwise it gets a plain line.
+- **What's New** comes from the listing file, `distribution/app-store.json`, when `version.versionString` there is the version being sent, so old notes never repeat. Each language's own `localizations.<language>.whatsNew` is written for that language, over what the version had, so a newer build brings its own notes. A language without its own keeps what someone wrote in App Store Connect, or else gets `version.whatsNew`. A language left with nothing gets "Fixes and improvements.", and the run warns and names it.
+- **Phased release**: `"phasedRelease": true` under `version` releases each update over 7 days, as Apple offers.
 - **A version approved for manual release** is released: an app that adds this file releases automatically.
 - **The first submission** is the app team's: `store release --first`.
 

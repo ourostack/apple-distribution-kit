@@ -7,7 +7,7 @@ import { createPlan, type PlanMode } from "./plan.js";
 import { planStoreSubmission } from "./store.js";
 import { ascBaseUrl, getAppStoreConnect, smokeAppStoreConnect } from "./asc.js";
 import { readReviewStatusFromConfig, REVIEW_PLATFORMS, reviewTransition, type ReviewPlatform } from "./review.js";
-import { readNextVersionFromConfig, releaseToAppStoreFromConfig } from "./app-store-release.js";
+import { listingWords, readNextVersionFromConfig, releaseToAppStoreFromConfig } from "./app-store-release.js";
 import { redactSecrets } from "./redaction.js";
 import { checkLoginServices, collectLoginServiceSources } from "./login-services.js";
 import { signingCommand, type SigningCliDependencies } from "./signing-cli.js";
@@ -138,8 +138,7 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
     }
     if (command === "store" && subcommand === "release") {
       return storeCommand(io, json, args, async (common) => {
-        const whatsNew = optionValue(args, "--whats-new");
-        const whatsNewFor = optionValue(args, "--whats-new-for");
+        const listing = optionValue(args, "--listing");
         const builds = optionValue(args, "--builds");
         const result = await (dependencies.releaseToAppStore ?? releaseToAppStoreFromConfig)({
           ...common,
@@ -147,8 +146,7 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
           first: args.includes("--first"),
           rejectionHandled: args.includes("--rejection-handled"),
           ...(builds !== undefined ? { builds: builds.split(",") } : {}),
-          ...(whatsNew ? { whatsNew } : {}),
-          ...(whatsNewFor ? { whatsNewFor } : {})
+          ...(listing ? listingWords(JSON.parse(readFileSync(listing, "utf8"))) : {})
         });
         return { result, line: result.summary };
       });
