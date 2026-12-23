@@ -103,6 +103,19 @@ describe("releaseToAppStore", () => {
     expect(fake.bodies[5]).toMatchObject({ attributes: { submitted: true } });
   });
 
+  it("takes What's New from the sent build's own listing, never the newer one it was given", async () => {
+    const given = { whatsNew: "Also fixes what the next build fixes", whatsNewFor: "1.0.1" };
+    const store = (): Store => ({ versions: [live], builds: [older, newer] });
+    const own = fakeStore(store());
+    await run(own, { ...given, listingOf: (build) => (build === "20" ? { whatsNew: "What build 20 has" } : undefined) });
+    expect(own.bodies[2]).toMatchObject({ attributes: { whatsNew: "What build 20 has" } });
+    const silent = fakeStore(store());
+    await expect(run(silent, { ...given, listingOf: () => ({}) })).resolves.toMatchObject({ plainWhatsNew: ["L1"] });
+    const without = fakeStore(store());
+    await run(without, { ...given, listingOf: () => undefined });
+    expect(without.bodies[2]).toMatchObject({ attributes: { whatsNew: given.whatsNew } });
+  });
+
   it("keeps What's New someone already wrote, and fills in a language that has none with the text it is given", async () => {
     const store = (): Store => ({ versions: [live, { id: "V2", version: "1.0.1", state: "PREPARE_FOR_SUBMISSION" }], builds: [newer], words: "Written by hand" });
     const kept = fakeStore(store());
@@ -402,6 +415,11 @@ describe("the store commands", () => {
     const json = await cli.run("store", "release", "--bundle-id", "app.example", "--platform", "MAC_OS", "--first", "--builds", "10,20", "--rejection-handled", "--listing", listing, "--json");
     expect(JSON.parse(json.text)).toEqual({ ok: true, result: { state: "waiting", summary: "Already waiting." } });
     expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ platform: "MAC_OS", first: true, builds: ["10", "20"], rejectionHandled: true, whatsNew: "New", whatsNewFor: "1.1", whatsNewByLanguage: { "en-US": "English" }, phasedRelease: true }));
+    await writeFile(join(directory, "20.json"), JSON.stringify({ version: { whatsNew: "Build 20's own" } }));
+    await cli.run("store", "release", "--bundle-id", "app.example", "--build-listings", directory);
+    const { listingOf } = (release.mock.lastCall as unknown as [{ listingOf: (build: string) => unknown }])[0];
+    expect(listingOf("20")).toMatchObject({ whatsNew: "Build 20's own" });
+    expect(listingOf("10")).toBeUndefined();
     await rm(directory, { recursive: true });
   });
 

@@ -35,7 +35,7 @@ export interface AppStoreRelease {
 }
 
 /** What a listing file says about a release: its notes, the version they are for, and whether it rolls out in phases. */
-export type ListingWords = Pick<Parameters<typeof releaseToAppStore>[1], "whatsNew" | "whatsNewFor" | "whatsNewByLanguage" | "phasedRelease">;
+export type ListingWords = Pick<ReleaseInput, "whatsNew" | "whatsNewFor" | "whatsNewByLanguage" | "phasedRelease">;
 
 /**
  * Reads a listing file's `version.versionString`, `version.whatsNew`, `version.phasedRelease` and each language's own
@@ -82,7 +82,7 @@ export function nextVersion(project: string, versions: readonly { version: strin
   return parts.length < 3 ? [...parts, ...Array(2 - parts.length).fill(0), 1].join(".") : [...parts.slice(0, -1), parts.at(-1)! + 1].join(".");
 }
 
-export async function releaseToAppStore(client: AppStoreConnectClient, input: {
+export interface ReleaseInput {
   bundleId: string;
   platform: ReviewPlatform;
   /** What's New for the languages that have none yet. */
@@ -93,6 +93,11 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   whatsNewFor?: string;
   /** Release in phases over 7 days, as Apple offers for an update. */
   phasedRelease?: boolean;
+  /**
+   * The listing as it was in a build's own commit, used in place of the notes and phases above. Without it, a build waiting
+   * its turn goes out with notes written since, for fixes it doesn't have. Undefined when that commit has no listing.
+   */
+  listingOf?: (build: string) => ListingWords | undefined;
   /** The build numbers that may go public. Every processed build, when left out. */
   builds?: readonly string[];
   /** Submit an app that has never been approved. */
@@ -102,7 +107,9 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   sleep?: (ms: number) => Promise<void>;
   /** Reads a screenshot from Apple's picture service. */
   fetchPicture?: typeof fetch;
-}): Promise<AppStoreRelease> {
+}
+
+export async function releaseToAppStore(client: AppStoreConnectClient, input: ReleaseInput): Promise<AppStoreRelease> {
   const sleep = input.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const { platform } = input;
   const appId = await findApp(client, input.bundleId);
@@ -149,12 +156,13 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
     open = settled;
   }
 
+  const listing: ListingWords = input.listingOf?.(build.number) ?? input;
   const versionId = open?.id ?? idOf(await client.request({
     method: "POST", path: "/v1/appStoreVersions",
     body: { data: { type: "appStoreVersions", attributes: { platform, versionString: build.version, releaseType: "AFTER_APPROVAL" }, relationships: { app: ref("apps", appId) } } }
   }));
   await patch(client, "appStoreVersions", versionId, { versionString: build.version, releaseType: "AFTER_APPROVAL" }, { build: ref("builds", build.id) });
-  if (input.phasedRelease && !(await hasPhasedRelease(client, versionId))) {
+  if (listing.phasedRelease && !(await hasPhasedRelease(client, versionId))) {
     await client.request({ method: "POST", path: "/v1/appStoreVersionPhasedReleases", body: { data: { type: "appStoreVersionPhasedReleases", attributes: { phasedReleaseState: "INACTIVE" }, relationships: { appStoreVersion: ref("appStoreVersions", versionId) } } } });
   }
   // Apple refuses What's New on an app's first version, and requires it in every language after that. A language's
@@ -165,10 +173,10 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   const words = list(await client.get(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations`, { limit: "50" }))
     .map((raw) => ({ id: String(raw.id), language: String(attributes(raw).locale ?? raw.id), written: attributes(raw).whatsNew }));
   if (live) {
-    const forThis = input.whatsNewFor === undefined || input.whatsNewFor === build.version;
+    const forThis = listing.whatsNewFor === undefined || listing.whatsNewFor === build.version;
     for (const { id, language, written } of words) {
-      const own = forThis ? input.whatsNewByLanguage?.[language] : undefined;
-      const wanted = own ?? (written && written !== DEFAULT_WHATS_NEW ? String(written) : (forThis ? input.whatsNew : undefined) ?? DEFAULT_WHATS_NEW);
+      const own = forThis ? listing.whatsNewByLanguage?.[language] : undefined;
+      const wanted = own ?? (written && written !== DEFAULT_WHATS_NEW ? String(written) : (forThis ? listing.whatsNew : undefined) ?? DEFAULT_WHATS_NEW);
       if (wanted === DEFAULT_WHATS_NEW) plain.push(language);
       if (wanted !== written) refused.push(...(await patch(client, "appStoreVersionLocalizations", id, { whatsNew: wanted })));
     }
@@ -190,7 +198,7 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   };
 }
 
-export async function releaseToAppStoreFromConfig(input: { configPath: string; baseUrl?: string | undefined } & Parameters<typeof releaseToAppStore>[1]): Promise<AppStoreRelease> {
+export async function releaseToAppStoreFromConfig(input: { configPath: string; baseUrl?: string | undefined } & ReleaseInput): Promise<AppStoreRelease> {
   const { configPath, baseUrl, ...rest } = input;
   return releaseToAppStore(createAppStoreConnectClient({ auth: await loadAscAuth(configPath), baseUrl, retry: { attempts: 4 } }), rest);
 }

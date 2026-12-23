@@ -48,6 +48,7 @@ const declared = [
       "bundle-id": flag("string", "The app's bundle id.", { required: true }),
       platform: flag("enum", "IOS or MAC_OS. Defaults to IOS.", { values: ["IOS", "MAC_OS"] }),
       listing: flag("string", "The listing file. It gives What's New (each language's own localizations.<language>.whatsNew, else version.whatsNew) for the version its version.versionString names, and version.phasedRelease. Without notes, What's New is a plain line."),
+      "build-listings": flag("string", "A folder with the listing file as it was in each build's own commit, named <build number>.json. The build being sent uses its own in place of --listing, so its What's New never names a fix it doesn't have."),
       first: flag("boolean", "Also submit an app Apple has never approved."),
       builds: flag("string", "Only these build numbers may go public, with commas between. Defaults to every processed build."),
       "rejection-handled": flag("boolean", "The last rejection was answered, so send again. Name the builds that have the fix with --builds."),

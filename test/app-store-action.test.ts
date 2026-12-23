@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 const script = fileURLToPath(new URL("../app-store/run.sh", import.meta.url));
 
 /** Runs the action's script with a made-up kit and gh, and returns what it asked of them. */
-async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; fixedTags?: string; closedBy?: string; issuesFail?: boolean; noListing?: boolean }) {
+async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; fixedTags?: string; closedBy?: string; issuesFail?: boolean; noListing?: boolean; ownListings?: boolean }) {
   const directory = await mkdtemp(join(tmpdir(), "adk-action-"));
   const calls = join(directory, "calls");
   await writeFile(calls, "");
@@ -19,9 +19,9 @@ async function runAction(input: { answers: { result?: object; error?: object }[]
     await writeFile(join(directory, name), `#!/usr/bin/env bash\nprintf '%s\\n' "${name} $*" >> "${calls}"\n${body}\n`);
     await chmod(join(directory, name), 0o755);
   };
-  await tool("kit", `n=$(grep -c '^kit store' "${calls}"); f="${directory}/answer-$((n - 1))"; cat "$f"; ! grep -q '"error"' "$f"`);
+  await tool("kit", `own=$(sed -n 's/.*--build-listings \\([^ ]*\\).*/\\1/p' <<< "$*"); [[ -z "$own" ]] || echo "own listings: $(ls "$own")" >> "${calls}"; n=$(grep -c '^kit store' "${calls}"); f="${directory}/answer-$((n - 1))"; cat "$f"; ! grep -q '"error"' "$f"`);
   await tool("gh", `case "$1 $2" in "issue list") ${input.issuesFail ? "exit 1" : `cat "${directory}/issues"`} ;; "api graphql") echo "${input.closedBy ?? ""}" ;; esac`);
-  await tool("git", `case "$*" in *cat-file*unknown*) exit 1 ;; *cat-file*) ;; *--contains*) printf '%b' "${input.fixedTags ?? ""}" ;; *) printf '%b' "${input.tags ?? "testflight/9\\ntestflight/20\\ntestflight/old-3\\n"}" ;; esac`);
+  await tool("git", `case "$*" in show*) ${input.ownListings ? `case "$2" in testflight/20:*) echo '{"version":{}}' ;; *) exit 128 ;; esac` : "exit 128"} ;; *cat-file*unknown*) exit 1 ;; *cat-file*) ;; *--contains*) printf '%b' "${input.fixedTags ?? ""}" ;; *) printf '%b' "${input.tags ?? "testflight/9\\ntestflight/20\\ntestflight/old-3\\n"}" ;; esac`);
   const env = {
     PATH: `${directory}:${process.env.PATH}`, KIT: join(directory, "kit"), BUNDLE_ID: "app.example", PLATFORMS: "IOS", LISTING: join(directory, "listing.json"),
     BUILD_TAGS: "testflight/", MAIN: "origin/main", GITHUB_REPOSITORY: "example/app", ASC_KEY_ID: "K", ASC_ISSUER_ID: "I", ASC_KEY_BASE64: "a2V5"
@@ -44,8 +44,17 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     expect(output).toContain("IOS: 1.1 (20) is waiting for review.");
     expect(asked).toContain("git tag --merged origin/main --list testflight/*");
     expect(asked).toContain("--builds 9,20 ");
-    expect(asked).toMatch(/--listing \S+\/listing\.json --json/);
+    expect(asked).toMatch(/--listing \S+\/listing\.json --build-listings \S+ --json/);
     expect(asked).not.toContain("issue create");
+  });
+
+  it("gives the kit each build's own listing, and only today's once a rejection is answered", async () => {
+    const { asked } = await runAction({ answers: [rejected, submitted], issues: [rejection("CLOSED")], ownListings: true });
+    const [first, answered] = asked.split("\n").filter((line) => line.startsWith("kit store"));
+    expect(first).toMatch(/--listing \S+ --build-listings \S+ --json/);
+    expect(answered).toContain("--listing ");
+    expect(answered).not.toContain("--build-listings");
+    expect(asked).toContain("own listings: 20.json");
   });
 
   it("warns when What's New is the plain line, and sends without a listing when the app has none", async () => {

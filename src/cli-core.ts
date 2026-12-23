@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverConfigPath } from "./config.js";
@@ -141,6 +141,8 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
     if (command === "store" && subcommand === "release") {
       return storeCommand(io, json, args, async (common) => {
         const listing = optionValue(args, "--listing");
+        const own = optionValue(args, "--build-listings");
+        const read = (file: string) => listingWords(JSON.parse(readFileSync(file, "utf8")));
         const builds = optionValue(args, "--builds");
         const result = await (dependencies.releaseToAppStore ?? releaseToAppStoreFromConfig)({
           ...common,
@@ -148,7 +150,8 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
           first: args.includes("--first"),
           rejectionHandled: args.includes("--rejection-handled"),
           ...(builds !== undefined ? { builds: builds.split(",") } : {}),
-          ...(listing ? listingWords(JSON.parse(readFileSync(listing, "utf8"))) : {})
+          ...(listing ? read(listing) : {}),
+          ...(own ? { listingOf: (build: string) => (existsSync(join(own, `${build}.json`)) ? read(join(own, `${build}.json`)) : undefined) } : {})
         });
         return { result, line: result.summary };
       });
