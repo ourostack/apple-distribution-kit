@@ -554,10 +554,11 @@ describe("CLI scaffold", () => {
     const dir = await makeTempDir();
     const manifestPath = join(dir, "apple-distribution.json");
     const stdout: string[] = [];
+    const stderr: string[] = [];
     await writeFile(manifestPath, JSON.stringify(testFlightManifest()));
     const cli = createCli(
-      { stdout: (chunk) => stdout.push(chunk), stderr: () => undefined },
-      { publishTestFlightRequests: async () => ({ ok: true, results: [] }) }
+      { stdout: (chunk) => stdout.push(chunk), stderr: (chunk) => stderr.push(chunk) },
+      { publishTestFlightRequests: async () => ({ ok: true, results: [], takenOut: ["💪"] }) }
     );
 
     await expect(
@@ -577,6 +578,7 @@ describe("CLI scaffold", () => {
       ])
     ).resolves.toBe(0);
     expect(stdout.join("")).toBe("TestFlight publish applied: 4 requests\n");
+    expect(stderr.join("")).toBe("Taken out of What's New, because App Store Connect refuses them: 💪\n");
   });
 
   it("rejects malformed TestFlight group-id options", async () => {

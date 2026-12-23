@@ -53,7 +53,7 @@ const declared = [
       "rejection-handled": flag("boolean", "The last rejection was answered, so send again. Name the builds that have the fix with --builds."),
       config,
     },
-    output: "{ ok, result: { state, summary, version, build, plainWhatsNew } }",
+    output: "{ ok, result: { state, summary, version, build, plainWhatsNew, takenOut } }",
   }),
   defineCommand({
     name: "store next-version",

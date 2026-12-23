@@ -1,4 +1,5 @@
 import { AppStoreConnectError, createAppStoreConnectClient, loadAscAuth, type AppStoreConnectClient } from "./asc.js";
+import { DEFAULT_WHATS_NEW, sendWhatsNew, takenOutLine } from "./whats-new.js";
 import { LIVE_STATES, REJECTED_STATES, RELEASING_STATES, type ReviewPlatform } from "./review.js";
 
 /**
@@ -12,7 +13,6 @@ const UNDER_REVIEW = ["IN_REVIEW", "WAITING_FOR_EXPORT_COMPLIANCE", ...RELEASING
 // READY_FOR_REVIEW is added to a submission that nobody sent yet, so a run that stopped half way finishes from here.
 const EDITABLE = ["PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "DEVELOPER_REJECTED", ...REJECTED_STATES];
 const APPROVED_ONCE = [...LIVE_STATES, "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE", "DEVELOPER_REMOVED_FROM_SALE"];
-export const DEFAULT_WHATS_NEW = "Fixes and improvements.";
 
 export type AppStoreReleaseState =
   | "submitted" | "waiting" | "under-review" | "up-to-date"
@@ -29,6 +29,8 @@ export interface AppStoreRelease {
   build?: string;
   /** The languages whose What's New is the plain line, because nobody gave notes for this version. */
   plainWhatsNew?: string[];
+  /** The characters App Store Connect refused in What's New, which was sent without them. */
+  takenOut?: string[];
 }
 
 /** What a listing file says about a release: its notes, the version they are for, and whether it rolls out in phases. */
@@ -156,6 +158,7 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   // own notes for this version win, so a newer build's notes replace an older build's. Without them, what someone
   // wrote on the version stays, so a translation is never replaced by the notes shared between languages.
   const plain: string[] = [];
+  const refused: string[] = [];
   if (live) {
     const forThis = input.whatsNewFor === undefined || input.whatsNewFor === build.version;
     for (const words of list(await client.get(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations`, { limit: "50" }))) {
@@ -164,15 +167,18 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
       const own = forThis ? input.whatsNewByLanguage?.[language] : undefined;
       const wanted = own ?? (written && written !== DEFAULT_WHATS_NEW ? String(written) : (forThis ? input.whatsNew : undefined) ?? DEFAULT_WHATS_NEW);
       if (wanted === DEFAULT_WHATS_NEW) plain.push(language);
-      if (wanted !== written) await patch(client, "appStoreVersionLocalizations", String(words.id), { whatsNew: wanted });
+      if (wanted !== written) refused.push(...(await patch(client, "appStoreVersionLocalizations", String(words.id), { whatsNew: wanted })));
     }
   }
   await submit(client, appId, platform, versionId);
-  const summary = `${build.version} (${build.number}) is waiting for review and goes live when Apple approves it.`;
-  if (plain.length === 0) return { state: "submitted", version: build.version, build: build.number, summary };
   return {
-    state: "submitted", version: build.version, build: build.number, plainWhatsNew: plain,
-    summary: `${summary} What's New reads "${DEFAULT_WHATS_NEW}" in ${plain.join(", ")}, because the listing has no notes for ${build.version}.`
+    state: "submitted", version: build.version, build: build.number,
+    ...(plain.length > 0 ? { plainWhatsNew: plain } : {}), ...(refused.length > 0 ? { takenOut: refused } : {}),
+    summary: [
+      `${build.version} (${build.number}) is waiting for review and goes live when Apple approves it.`,
+      ...(plain.length > 0 ? [`What's New reads "${DEFAULT_WHATS_NEW}" in ${plain.join(", ")}, because the listing has no notes for ${build.version}.`] : []),
+      ...(refused.length > 0 ? [takenOutLine(refused)] : [])
+    ].join(" ")
   };
 }
 
@@ -283,8 +289,8 @@ async function submissions(client: AppStoreConnectClient, appId: string, platfor
   return list(await client.get("/v1/reviewSubmissions", { "filter[app]": appId, "filter[platform]": platform, "filter[state]": states }));
 }
 
-async function patch(client: AppStoreConnectClient, type: string, id: string, values: JsonRecord, relationships?: JsonRecord): Promise<void> {
-  await client.request({ method: "PATCH", path: `/v1/${type}/${id}`, body: { data: { type, id, attributes: values, ...(relationships ? { relationships } : {}) } } });
+async function patch(client: AppStoreConnectClient, type: string, id: string, values: JsonRecord, relationships?: JsonRecord): Promise<string[]> {
+  return (await sendWhatsNew(client, { method: "PATCH", path: `/v1/${type}/${id}`, body: { data: { type, id, attributes: values, ...(relationships ? { relationships } : {}) } } })).takenOut;
 }
 
 type JsonRecord = Record<string, unknown>;

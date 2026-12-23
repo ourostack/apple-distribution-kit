@@ -699,6 +699,26 @@ describe("TestFlight request execution", () => {
     ]);
   });
 
+  it("sends What's New again without the characters App Store Connect refuses, and says which", async () => {
+    // The notes and the answer that stopped Poopalz 1.0 (27) on 2026-12-22.
+    const whatsNew = "New in this build:\n• Sample feed: 💪 in place of 🫡, which Apple draws cut off (#108)\n• Reaction pills fit their emoji at the largest text sizes (#106)\n• Keep the wheel full size under a heading in very large text (#105)\n• Update to Ouro UI v1.3.1326 (#104)\n• Stop the feed paging test failing at random (#103)\n• Keep the wheel clear of the page buttons on the open Duo held wide (#102)\n• Update to Ouro UI v1.3.1325 (#101)\n• Widget, lock screen and control: one tap to the wheel (#78)\n• Keep the clock, the tabs and the + clear of the page on every iPhone (#94)\n• Update to Ouro UI v1.3.1324 (#99)\n• Ask who invited you when the invite got lost on the way (#86)\n• Check the sites with Ouro check from Ouro UI v1.3.1324 (#98)";
+    const sent: string[] = [];
+    const client: Parameters<typeof executeTestFlightRequests>[0]["client"] = {
+      get: async () => ({ data: [] }),
+      request: async ({ body }) => {
+        sent.push((body as { data: { attributes: { whatsNew: string } } }).data.attributes.whatsNew);
+        if (/[💪🫡]/u.test(sent.at(-1)!)) {
+          throw new AppStoreConnectError({ status: 409, code: "ENTITY_ERROR.ATTRIBUTE.INVALID.INVALID_TEXT", retryable: true, message: "An attribute value has invalid text.: Text for whatsNew contains invalid characters:'[💪, 🫡]'." });
+        }
+        return { ok: true };
+      }
+    };
+    const body = { data: { type: "betaBuildLocalizations", attributes: { locale: "en-US", whatsNew }, relationships: { build: { data: { type: "builds", id: "build-123" } } } } };
+    await expect(executeTestFlightRequests({ client, requests: [{ method: "POST", path: "/v1/betaBuildLocalizations", body }] }))
+      .resolves.toEqual({ ok: true, results: [{ ok: true }], takenOut: ["💪", "🫡"] });
+    expect(sent).toEqual([whatsNew, whatsNew.replace("feed: 💪 in place of 🫡, which", "feed: in place of, which")]);
+  });
+
   it("keeps beta app localization creates when no existing localization can be resolved", async () => {
     const calls: string[] = [];
     const client: Parameters<typeof executeTestFlightRequests>[0]["client"] = {

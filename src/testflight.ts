@@ -3,6 +3,7 @@ import { AppStoreConnectError, createAppStoreConnectClient, loadAscAuth } from "
 import type { AppleDistributionManifest, DistributionChannel, TestFlightGroup } from "./manifest.js";
 import type { ReconcileBlocker } from "./reconcile.js";
 import { redactSecrets } from "./redaction.js";
+import { sendWhatsNew } from "./whats-new.js";
 
 export interface TestFlightRequest {
   method: "POST" | "PATCH";
@@ -47,6 +48,8 @@ export interface TestFlightSubmissionPlan {
 
 export interface TestFlightPublishResult {
   ok: true;
+  /** The characters App Store Connect refused in What's New, which was sent without them. */
+  takenOut?: string[];
   results: unknown[];
 }
 
@@ -70,6 +73,7 @@ export async function executeTestFlightRequests(input: {
   requests: TestFlightRequest[];
 }): Promise<TestFlightPublishResult> {
   const results = [];
+  const refused: string[] = [];
   for (const request of input.requests) {
     const resolvedRequest = await maybeResolveIdempotentTestFlightRequest(input.client, request);
     if (resolvedRequest?.result) {
@@ -83,13 +87,9 @@ export async function executeTestFlightRequests(input: {
       continue;
     }
     try {
-      results.push(
-        await input.client.request({
-          method: requestToSend.method,
-          path: requestToSend.path,
-          body: requestToSend.body
-        })
-      );
+      const { result, takenOut } = await sendWhatsNew(input.client, requestToSend);
+      results.push(result);
+      refused.push(...takenOut);
     } catch (error) {
       const idempotentNotificationSkip = await maybeSkipIdempotentBetaNotificationError(input.client, requestToSend, error);
       if (idempotentNotificationSkip) {
@@ -99,7 +99,7 @@ export async function executeTestFlightRequests(input: {
       throw error;
     }
   }
-  return { ok: true, results: redactSecrets(results) };
+  return { ok: true, results: redactSecrets(results), ...(refused.length > 0 ? { takenOut: refused } : {}) };
 }
 
 async function maybeSkipIdempotentBetaNotificationError(

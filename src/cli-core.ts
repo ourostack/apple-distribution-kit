@@ -18,6 +18,7 @@ import { runCli } from "./ouro-ax/cli.ts";
 import { parse } from "./ouro-ax/ax-command.ts";
 import { errorJson, errorLine, isAxError } from "./ouro-ax/problem.ts";
 import { DRY_RUN_FLAG } from "./ouro-ax/effects.ts";
+import { takenOutLine } from "./whats-new.js";
 import { buildTestFlightRequests, planTestFlightSubmission, publishTestFlightRequests } from "./testflight.js";
 import {
   buildXcodeCommand,
@@ -521,6 +522,8 @@ async function testFlightPublishCommand(
       configPath: optionValue(args, "--config") ?? discoverConfigPath({ env: process.env }),
       requests
     });
+    // On stderr, so it shows in the log of an app that keeps the JSON in a file.
+    if (result.takenOut) io.stderr(`${takenOutLine(result.takenOut)}\n`);
     if (json) {
       io.stdout(`${JSON.stringify(redactSecrets({ ok: true, mode: modeValue, requests, result }), null, 2)}\n`);
     } else {

@@ -54,6 +54,7 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     expect(output).toContain("::warning::IOS: 1.1 (20) is waiting for review. What's New reads the plain line in en-US.");
     expect(asked).not.toContain("--listing");
     expect((await runAction({ answers: [submitted] })).output).not.toContain("::warning::");
+    expect((await runAction({ answers: [{ result: { ...submitted.result, takenOut: ["💪"] } }] })).output).toContain("::warning::");
   });
 
   it("stops with the reason when no build is tagged, or when it can't read the issues", async () => {
