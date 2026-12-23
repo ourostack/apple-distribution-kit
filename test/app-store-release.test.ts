@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { compareVersions, DEFAULT_WHATS_NEW, listingWords, nextVersion, readNextVersionFromConfig, releaseToAppStore, releaseToAppStoreFromConfig } from "../src/app-store-release.js";
+import { compareVersions, listingWords, nextVersion, readNextVersionFromConfig, releaseToAppStore, releaseToAppStoreFromConfig } from "../src/app-store-release.js";
+import { DEFAULT_WHATS_NEW } from "../src/whats-new.js";
 import { AppStoreConnectError, createAppStoreConnectClient, type AppStoreConnectClient } from "../src/asc.js";
 import { createCli } from "./why-shim.ts";
 
@@ -113,6 +114,20 @@ describe("releaseToAppStore", () => {
     const forAnother = fakeStore({ ...store(), words: null });
     await run(forAnother, { whatsNew: "Given", whatsNewFor: "1.0" });
     expect(forAnother.bodies[1]).toMatchObject({ attributes: { whatsNew: DEFAULT_WHATS_NEW } });
+  });
+
+  it("sends notes without the characters Apple refuses, and says which", async () => {
+    const fake = fakeStore({ versions: [live], builds: [newer] });
+    const { request } = fake.client;
+    fake.client.request = async (input) => {
+      const words = (input.body as { data: { attributes?: { whatsNew?: string } } }).data.attributes?.whatsNew;
+      if (words?.includes("🚀")) throw new AppStoreConnectError({ status: 409, code: "INVALID_TEXT", retryable: true, message: "Text for whatsNew contains invalid characters:'[🚀]'." });
+      return request(input);
+    };
+    await expect(run(fake, { whatsNew: "Faster 🚀" })).resolves.toMatchObject({
+      state: "submitted", takenOut: ["🚀"], summary: expect.stringContaining("Taken out of What's New, because App Store Connect refuses them: 🚀")
+    });
+    expect(fake.bodies[2]).toMatchObject({ attributes: { whatsNew: "Faster" } });
   });
 
   it("writes each language's own notes over what is there, and names the languages left with the plain line", async () => {
