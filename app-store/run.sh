@@ -25,6 +25,13 @@ all_builds="$(tagged)"
 [[ -n "$all_builds" ]] || { echo "::error::No $BUILD_TAGS<build number> tag on $MAIN. Check out with fetch-depth: 0, and have the TestFlight workflow tag each commit it publishes."; exit 1; }
 listing_file=""
 [[ ! -f "$LISTING" ]] || listing_file="$LISTING"
+# The listing as each build's own commit has it: main's may already describe fixes that only the next build has. A listing
+# made by the workflow is in no commit, so it is used as it is.
+own_listings="$dir/listings"
+mkdir "$own_listings"
+for build in ${all_builds//,/ }; do
+  git show "$BUILD_TAGS$build:./$LISTING" > "$own_listings/$build.json" 2> /dev/null || rm -f "$own_listings/$build.json"
+done
 
 # shellcheck disable=SC2206 # KIT is "node <path>"
 kit=($KIT)
@@ -53,7 +60,7 @@ for platform in $PLATFORMS; do
   stuck="App Store release is stuck ($platform)"
   stuck_number="$(jq -r --arg title "$stuck" 'map(select(.title == $title and .state == "OPEN")) | first // empty | .number' <<< "$issues")"
   ok=true
-  answer="$(release "$platform" "$all_builds")" || ok=false
+  answer="$(release "$platform" "$all_builds" --build-listings "$own_listings")" || ok=false
 
   # The rejection this platform still has to answer. Once its answer is sent, the issue is labelled resubmitted, so it
   # never answers a second rejection.
@@ -78,6 +85,7 @@ App Review rejected this version. App Store releases wait until this issue is cl
         if git cat-file -e "$fix^{commit}" 2> /dev/null; then fixed_builds="$(tagged --contains "$fix")"; fi
         echo "Only a build that contains $fix is sent. To send the newest build instead, reopen the issue and close it by hand."
       fi
+      # Main's listing here: correcting it may be the whole answer to a rejection.
       answer="$(release "$platform" "${fixed_builds:-0}" --rejection-handled)" || ok=false
     fi
   fi
