@@ -47,14 +47,13 @@ const declared = [
     flags: {
       "bundle-id": flag("string", "The app's bundle id.", { required: true }),
       platform: flag("enum", "IOS or MAC_OS. Defaults to IOS.", { values: ["IOS", "MAC_OS"] }),
-      "whats-new": flag("string", "What's New for languages that have none yet. Defaults to a plain line."),
-      "whats-new-for": flag("string", "The version --whats-new was written for. Any other version gets the plain line."),
+      listing: flag("string", "The listing file. It gives What's New (each language's own localizations.<language>.whatsNew, else version.whatsNew) for the version its version.versionString names, and version.phasedRelease. Without notes, What's New is a plain line."),
       first: flag("boolean", "Also submit an app Apple has never approved."),
       builds: flag("string", "Only these build numbers may go public, with commas between. Defaults to every processed build."),
       "rejection-handled": flag("boolean", "The last rejection was answered, so send again. Name the builds that have the fix with --builds."),
       config,
     },
-    output: "{ ok, result: { state, summary, version, build } }",
+    output: "{ ok, result: { state, summary, version, build, plainWhatsNew } }",
   }),
   defineCommand({
     name: "store next-version",

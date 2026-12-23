@@ -27,6 +27,29 @@ export interface AppStoreRelease {
   summary: string;
   version?: string;
   build?: string;
+  /** The languages whose What's New is the plain line, because nobody gave notes for this version. */
+  plainWhatsNew?: string[];
+}
+
+/** What a listing file says about a release: its notes, the version they are for, and whether it rolls out in phases. */
+export type ListingWords = Pick<Parameters<typeof releaseToAppStore>[1], "whatsNew" | "whatsNewFor" | "whatsNewByLanguage" | "phasedRelease">;
+
+/**
+ * Reads a listing file's `version.versionString`, `version.whatsNew`, `version.phasedRelease` and each language's own
+ * `localizations.<language>.whatsNew`. Notes may be one string or a list of lines.
+ */
+export function listingWords(listing: unknown): ListingWords {
+  const root = isRecord(listing) ? listing : {};
+  const version = isRecord(root.version) ? root.version : {};
+  const text = (value: unknown) => (Array.isArray(value) ? value.join("\n") : typeof value === "string" ? value : "");
+  const whatsNewByLanguage = Object.fromEntries(Object.entries(isRecord(root.localizations) ? root.localizations : {})
+    .map(([language, fields]) => [language, text(isRecord(fields) ? fields.whatsNew : undefined)] as const).filter(([, words]) => words !== ""));
+  return {
+    whatsNewByLanguage,
+    phasedRelease: version.phasedRelease === true,
+    ...(text(version.whatsNew) !== "" ? { whatsNew: text(version.whatsNew) } : {}),
+    ...(typeof version.versionString === "string" ? { whatsNewFor: version.versionString } : {})
+  };
 }
 
 interface Version { id: string; version: string; state: string; releaseType: string }
@@ -61,8 +84,12 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   platform: ReviewPlatform;
   /** What's New for the languages that have none yet. */
   whatsNew?: string;
-  /** The version `whatsNew` was written for: any other gets the plain line. Every version, when left out. */
+  /** Each language's own What's New, by its App Store name such as en-US. It replaces what the version has. */
+  whatsNewByLanguage?: Readonly<Record<string, string>>;
+  /** The version the notes were written for: any other gets the plain line. Every version, when left out. */
   whatsNewFor?: string;
+  /** Release in phases over 7 days, as Apple offers for an update. */
+  phasedRelease?: boolean;
   /** The build numbers that may go public. Every processed build, when left out. */
   builds?: readonly string[];
   /** Submit an app that has never been approved. */
@@ -122,16 +149,31 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
     body: { data: { type: "appStoreVersions", attributes: { platform, versionString: build.version, releaseType: "AFTER_APPROVAL" }, relationships: { app: ref("apps", appId) } } }
   }));
   await patch(client, "appStoreVersions", versionId, { versionString: build.version, releaseType: "AFTER_APPROVAL" }, { build: ref("builds", build.id) });
-  // Apple refuses What's New on an app's first version, and requires it in every language after that. What someone
-  // already wrote stays, so a translation is never replaced.
+  if (input.phasedRelease && !(await hasPhasedRelease(client, versionId))) {
+    await client.request({ method: "POST", path: "/v1/appStoreVersionPhasedReleases", body: { data: { type: "appStoreVersionPhasedReleases", attributes: { phasedReleaseState: "INACTIVE" }, relationships: { appStoreVersion: ref("appStoreVersions", versionId) } } } });
+  }
+  // Apple refuses What's New on an app's first version, and requires it in every language after that. A language's
+  // own notes for this version win, so a newer build's notes replace an older build's. Without them, what someone
+  // wrote on the version stays, so a translation is never replaced by the notes shared between languages.
+  const plain: string[] = [];
   if (live) {
-    const whatsNew = input.whatsNewFor === undefined || input.whatsNewFor === build.version ? input.whatsNew : undefined;
+    const forThis = input.whatsNewFor === undefined || input.whatsNewFor === build.version;
     for (const words of list(await client.get(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations`, { limit: "50" }))) {
-      if (!attributes(words).whatsNew) await patch(client, "appStoreVersionLocalizations", String(words.id), { whatsNew: whatsNew ?? DEFAULT_WHATS_NEW });
+      const { locale, whatsNew: written } = attributes(words);
+      const language = String(locale ?? words.id);
+      const own = forThis ? input.whatsNewByLanguage?.[language] : undefined;
+      const wanted = own ?? (written && written !== DEFAULT_WHATS_NEW ? String(written) : (forThis ? input.whatsNew : undefined) ?? DEFAULT_WHATS_NEW);
+      if (wanted === DEFAULT_WHATS_NEW) plain.push(language);
+      if (wanted !== written) await patch(client, "appStoreVersionLocalizations", String(words.id), { whatsNew: wanted });
     }
   }
   await submit(client, appId, platform, versionId);
-  return { state: "submitted", version: build.version, build: build.number, summary: `${build.version} (${build.number}) is waiting for review and goes live when Apple approves it.` };
+  const summary = `${build.version} (${build.number}) is waiting for review and goes live when Apple approves it.`;
+  if (plain.length === 0) return { state: "submitted", version: build.version, build: build.number, summary };
+  return {
+    state: "submitted", version: build.version, build: build.number, plainWhatsNew: plain,
+    summary: `${summary} What's New reads "${DEFAULT_WHATS_NEW}" in ${plain.join(", ")}, because the listing has no notes for ${build.version}.`
+  };
 }
 
 export async function releaseToAppStoreFromConfig(input: { configPath: string; baseUrl?: string | undefined } & Parameters<typeof releaseToAppStore>[1]): Promise<AppStoreRelease> {
@@ -218,6 +260,17 @@ async function readBuilds(client: AppStoreConnectClient, appId: string, platform
     id: String(raw.id), number: String(attributes(raw).version), version: trains.get(related(raw, "preReleaseVersion") ?? "") ?? "0",
     uploaded: Date.parse(String(attributes(raw).uploadedDate))
   })).sort((a, b) => b.uploaded - a.uploaded);
+}
+
+async function hasPhasedRelease(client: AppStoreConnectClient, versionId: string): Promise<boolean> {
+  try {
+    const body = await client.get(`/v1/appStoreVersions/${versionId}/appStoreVersionPhasedRelease`);
+    return isRecord(body) && isRecord(body.data);
+  } catch (error) {
+    // Apple answers 404 for a version that has none.
+    if (error instanceof AppStoreConnectError && error.status === 404) return false;
+    throw error;
+  }
 }
 
 async function attachedBuild(client: AppStoreConnectClient, versionId: string): Promise<string | undefined> {

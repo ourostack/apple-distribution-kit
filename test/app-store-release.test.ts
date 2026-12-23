@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { compareVersions, DEFAULT_WHATS_NEW, nextVersion, readNextVersionFromConfig, releaseToAppStore, releaseToAppStoreFromConfig } from "../src/app-store-release.js";
+import { compareVersions, DEFAULT_WHATS_NEW, listingWords, nextVersion, readNextVersionFromConfig, releaseToAppStore, releaseToAppStoreFromConfig } from "../src/app-store-release.js";
 import { AppStoreConnectError, createAppStoreConnectClient, type AppStoreConnectClient } from "../src/asc.js";
 import { createCli } from "./why-shim.ts";
 
@@ -15,6 +15,10 @@ interface Store {
   /** What a cancelled version becomes, and after how many reads. */
   cancel?: { state: string; reads?: number; error?: Error };
   words?: string | null;
+  /** What's New by language, for an app in more than one. */
+  languages?: Record<string, string | null>;
+  /** Whether the version already releases in phases, or the error reading that gives. 404 when left out, as Apple answers. */
+  phased?: boolean | Error;
 }
 
 /** A made-up App Store Connect that keeps state, so a test sees what the whole run leaves behind. */
@@ -42,7 +46,15 @@ function fakeStore(store: Store) {
       const attached = store.versions.find(({ id }) => id === build[1])?.build;
       return attached === "bad" ? "not a body" : { data: attached ? { id: attached } : null };
     }
-    if (path.endsWith("/appStoreVersionLocalizations")) return { data: [{ id: "L1", ...(store.words === undefined ? {} : { attributes: { whatsNew: store.words } }) }] };
+    if (path.endsWith("/appStoreVersionPhasedRelease")) {
+      if (store.phased === undefined) throw refused(404);
+      if (store.phased instanceof Error) throw store.phased;
+      return { data: store.phased ? { id: "P1" } : null };
+    }
+    if (path.endsWith("/appStoreVersionLocalizations")) {
+      if (store.languages) return { data: Object.entries(store.languages).map(([locale, whatsNew]) => ({ id: `L-${locale}`, attributes: { locale, whatsNew } })) };
+      return { data: [{ id: "L1", ...(store.words === undefined ? {} : { attributes: { locale: "en-US", whatsNew: store.words } }) }] };
+    }
     if (path === "/v1/reviewSubmissions") {
       return { data: (store.submissions ?? []).filter(({ state }) => query["filter[state]"]!.split(",").includes(state)).map(({ id, submittedDate }) => ({ id, attributes: { submittedDate } })) };
     }
@@ -64,7 +76,9 @@ function fakeStore(store: Store) {
   return { client: { get, request } as AppStoreConnectClient, writes, bodies };
 }
 
-const refused = (status: number) => new AppStoreConnectError({ status, code: "refused", message: `refused ${status}`, retryable: false });
+function refused(status: number) {
+  return new AppStoreConnectError({ status, code: "refused", message: `refused ${status}`, retryable: false });
+}
 const sleep = async () => undefined;
 const run = (fake: { client: AppStoreConnectClient }, extra: Partial<Parameters<typeof releaseToAppStore>[1]> = {}) =>
   releaseToAppStore(fake.client, { bundleId: "app.example", platform: "IOS", sleep, ...extra });
@@ -99,6 +113,61 @@ describe("releaseToAppStore", () => {
     const forAnother = fakeStore({ ...store(), words: null });
     await run(forAnother, { whatsNew: "Given", whatsNewFor: "1.0" });
     expect(forAnother.bodies[1]).toMatchObject({ attributes: { whatsNew: DEFAULT_WHATS_NEW } });
+  });
+
+  it("writes each language's own notes over what is there, and names the languages left with the plain line", async () => {
+    const store = (): Store => ({
+      versions: [live, { id: "V2", version: "1.0.1", state: "PREPARE_FOR_SUBMISSION" }], builds: [newer],
+      languages: { "en-US": "An older build's notes", "fr-FR": "Écrit à la main", "de-DE": null, ja: DEFAULT_WHATS_NEW, es: "Igual" }
+    });
+    const fake = fakeStore(store());
+    const result = await run(fake, { whatsNewByLanguage: { "en-US": "New in English", es: "Igual" }, whatsNewFor: "1.0.1" });
+    expect(fake.writes.filter((write) => write.includes("Localizations"))).toEqual(["PATCH /v1/appStoreVersionLocalizations/L-en-US", "PATCH /v1/appStoreVersionLocalizations/L-de-DE"]);
+    expect(fake.bodies[1]).toMatchObject({ attributes: { whatsNew: "New in English" } });
+    expect(fake.bodies[2]).toMatchObject({ attributes: { whatsNew: DEFAULT_WHATS_NEW } });
+    expect(result.plainWhatsNew).toEqual(["de-DE", "ja"]);
+    expect(result.summary).toContain(`What's New reads "${DEFAULT_WHATS_NEW}" in de-DE, ja, because the listing has no notes for 1.0.1.`);
+
+    const shared = fakeStore(store());
+    const filled = await run(shared, { whatsNew: "Shared", whatsNewByLanguage: { "en-US": "New in English" } });
+    expect(shared.writes.filter((write) => write.includes("Localizations")).map((write) => write.split("/").pop())).toEqual(["L-en-US", "L-de-DE", "L-ja"]);
+    expect(shared.bodies[3]).toMatchObject({ attributes: { whatsNew: "Shared" } });
+    expect(filled.plainWhatsNew).toBeUndefined();
+    expect(filled.summary).not.toContain("What's New");
+
+    const another = fakeStore(store());
+    await expect(run(another, { whatsNewByLanguage: { "en-US": "For 1.0" }, whatsNewFor: "1.0" })).resolves.toMatchObject({ plainWhatsNew: ["de-DE", "ja"] });
+    expect(another.writes.join()).not.toContain("L-en-US");
+  });
+
+  it("releases in phases when asked, once", async () => {
+    const store = (phased?: Store["phased"]): Store => ({ versions: [live], builds: [older, newer], ...(phased === undefined ? {} : { phased }) });
+    const asked = fakeStore(store());
+    await run(asked, { phasedRelease: true });
+    const at = asked.writes.indexOf("POST /v1/appStoreVersionPhasedReleases");
+    expect(at).toBeGreaterThan(asked.writes.indexOf("PATCH /v1/appStoreVersions/NEW"));
+    expect(at).toBeLessThan(asked.writes.indexOf("POST /v1/reviewSubmissions"));
+    expect(asked.bodies[at]).toMatchObject({ attributes: { phasedReleaseState: "INACTIVE" }, relationships: { appStoreVersion: { data: { id: "NEW" } } } });
+    const already = fakeStore(store(true));
+    await run(already, { phasedRelease: true });
+    expect(already.writes.join()).not.toContain("PhasedRelease");
+    const none = fakeStore(store(false));
+    await run(none, { phasedRelease: true });
+    expect(none.writes).toContain("POST /v1/appStoreVersionPhasedReleases");
+    const notAsked = fakeStore(store());
+    await run(notAsked);
+    expect(notAsked.writes.join()).not.toContain("PhasedRelease");
+    await expect(run(fakeStore(store(refused(500))), { phasedRelease: true })).rejects.toThrow("refused 500");
+  });
+
+  it("reads a listing file's notes, the version they are for, and whether it releases in phases", () => {
+    expect(listingWords({
+      version: { versionString: "1.1", whatsNew: ["One", "Two"], phasedRelease: true },
+      localizations: { "en-US": { whatsNew: "English" }, "fr-FR": { whatsNew: ["Un", "Deux"] }, de: { description: "No notes" }, ja: "not fields" }
+    })).toEqual({ whatsNew: "One\nTwo", whatsNewFor: "1.1", phasedRelease: true, whatsNewByLanguage: { "en-US": "English", "fr-FR": "Un\nDeux" } });
+    expect(listingWords({ version: { whatsNew: "One" } })).toEqual({ whatsNew: "One", phasedRelease: false, whatsNewByLanguage: {} });
+    expect(listingWords({ version: "1.1", localizations: [] })).toEqual({ phasedRelease: false, whatsNewByLanguage: {} });
+    expect(listingWords("not a listing")).toEqual({ phasedRelease: false, whatsNewByLanguage: {} });
   });
 
   it("sends nothing for an app Apple has never approved, unless asked for the first submission", async () => {
@@ -298,9 +367,13 @@ describe("the store commands", () => {
     const cli = cliWith({ releaseToAppStore: release });
     await expect(cli.run("store", "release", "--bundle-id", "app.example", "--config", "c")).resolves.toEqual({ code: 0, text: "Already waiting.\n" });
     expect(release).toHaveBeenLastCalledWith({ configPath: "c", baseUrl: undefined, bundleId: "app.example", platform: "IOS", first: false, rejectionHandled: false });
-    const json = await cli.run("store", "release", "--bundle-id", "app.example", "--platform", "MAC_OS", "--first", "--builds", "10,20", "--rejection-handled", "--whats-new", "New", "--whats-new-for", "1.1", "--json");
+    const directory = await mkdtemp(join(tmpdir(), "adk-listing-"));
+    const listing = join(directory, "listing.json");
+    await writeFile(listing, JSON.stringify({ version: { versionString: "1.1", whatsNew: "New", phasedRelease: true }, localizations: { "en-US": { whatsNew: "English" } } }));
+    const json = await cli.run("store", "release", "--bundle-id", "app.example", "--platform", "MAC_OS", "--first", "--builds", "10,20", "--rejection-handled", "--listing", listing, "--json");
     expect(JSON.parse(json.text)).toEqual({ ok: true, result: { state: "waiting", summary: "Already waiting." } });
-    expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ platform: "MAC_OS", first: true, builds: ["10", "20"], rejectionHandled: true, whatsNew: "New", whatsNewFor: "1.1" }));
+    expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ platform: "MAC_OS", first: true, builds: ["10", "20"], rejectionHandled: true, whatsNew: "New", whatsNewFor: "1.1", whatsNewByLanguage: { "en-US": "English" }, phasedRelease: true }));
+    await rm(directory, { recursive: true });
   });
 
   it("prints the next version alone, so a build script can use it", async () => {

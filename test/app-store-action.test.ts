@@ -8,13 +8,13 @@ import { describe, expect, it } from "vitest";
 const script = fileURLToPath(new URL("../app-store/run.sh", import.meta.url));
 
 /** Runs the action's script with a made-up kit and gh, and returns what it asked of them. */
-async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; fixedTags?: string; closedBy?: string; issuesFail?: boolean }) {
+async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; fixedTags?: string; closedBy?: string; issuesFail?: boolean; noListing?: boolean }) {
   const directory = await mkdtemp(join(tmpdir(), "adk-action-"));
   const calls = join(directory, "calls");
   await writeFile(calls, "");
   for (const [index, answer] of input.answers.entries()) await writeFile(join(directory, `answer-${index}`), JSON.stringify(answer));
   await writeFile(join(directory, "issues"), JSON.stringify(input.issues ?? []));
-  await writeFile(join(directory, "listing.json"), JSON.stringify({ version: { versionString: "1.1", whatsNew: ["One", "Two"] } }));
+  if (!input.noListing) await writeFile(join(directory, "listing.json"), JSON.stringify({ version: { versionString: "1.1", whatsNew: ["One", "Two"] } }));
   const tool = async (name: string, body: string) => {
     await writeFile(join(directory, name), `#!/usr/bin/env bash\nprintf '%s\\n' "${name} $*" >> "${calls}"\n${body}\n`);
     await chmod(join(directory, name), 0o755);
@@ -44,8 +44,16 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     expect(output).toContain("IOS: 1.1 (20) is waiting for review.");
     expect(asked).toContain("git tag --merged origin/main --list testflight/*");
     expect(asked).toContain("--builds 9,20 ");
-    expect(asked).toContain("--whats-new One\nTwo --whats-new-for 1.1 --json");
+    expect(asked).toMatch(/--listing \S+\/listing\.json --json/);
     expect(asked).not.toContain("issue create");
+  });
+
+  it("warns when What's New is the plain line, and sends without a listing when the app has none", async () => {
+    const plain = { result: { state: "submitted", summary: "1.1 (20) is waiting for review. What's New reads the plain line in en-US.", plainWhatsNew: ["en-US"] } };
+    const { output, asked } = await runAction({ answers: [plain], noListing: true });
+    expect(output).toContain("::warning::IOS: 1.1 (20) is waiting for review. What's New reads the plain line in en-US.");
+    expect(asked).not.toContain("--listing");
+    expect((await runAction({ answers: [submitted] })).output).not.toContain("::warning::");
   });
 
   it("stops with the reason when no build is tagged, or when it can't read the issues", async () => {
