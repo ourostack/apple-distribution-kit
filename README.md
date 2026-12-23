@@ -21,6 +21,7 @@ cd /path/to/your-app
 apple-distribution-kit manifest validate   # reads distribution/apple-distribution.json
 apple-distribution-kit plan                # what it would do, as a dry run
 apple-distribution-kit review login-services --root .   # Guideline 4.8 check before every App Store submission
+apple-distribution-kit review screenshots --root distribution/app-store/screenshots   # no set shows a picture twice
 ```
 
 `npm link` puts the `apple-distribution-kit` command on your PATH; without it, run `node dist/cli.js` from the kit's folder.

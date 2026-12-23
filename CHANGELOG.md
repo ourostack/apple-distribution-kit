@@ -9,6 +9,7 @@
 
 ## Unreleased
 
+- `review screenshots --root <dir>` fails when a folder of App Store screenshots shows the same picture twice, at any size. `store release` and the `app-store` action read the listing's own pictures and hold a version with a repeat before sending it, because Apple locks them after that. See the manual, "Pre-submission: every screenshot is different".
 - What's New no longer stops a release when App Store Connect refuses a character in it, such as 💪. `testflight publish` and `store release` read the refused characters from Apple's answer, send the notes again without them, and say what was taken out.
 - `store release`, `store next-version` and the `app-store` GitHub action send every green TestFlight build to App Review once an app has been approved, with automatic release. A newer build replaces one still waiting, and a rejection becomes an issue in the app's repository. App Store Connect errors now carry Apple's own detail, such as which screenshot is missing. See the manual, "Every green build reaches the App Store".
 - `store release` takes `--listing <file>` in place of `--whats-new` and `--whats-new-for`, and the `app-store` action passes its listing. Each language's own `localizations.<language>.whatsNew` now reaches the App Store; before, only `version.whatsNew` was read and notes kept anywhere else went out as "Fixes and improvements." without a word. A run that still sends that line warns and names the languages. `version.phasedRelease: true` releases in phases.

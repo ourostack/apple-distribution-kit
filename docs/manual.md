@@ -312,6 +312,21 @@ Check these by hand before submitting; the command only notes them:
 - [ ] Guideline 5.1.1(v): an app that creates accounts lets people delete their account from inside the app. The command notes where it found account creation and deletion in code.
 - [ ] App Review notes carry working demo credentials (or a demo mode) for any sign-in the reviewer needs.
 
+
+## Pre-submission: every screenshot is different
+
+Spoonjoy's iPhone Duo listing once showed two pictures twice: each at the inner screen's size, and again at the outer's. `store release` and the `app-store` action read the pictures of the version they are about to send, and stop before sending when a set shows one twice. The action's "App Store release is stuck" issue then names the pair; replace or remove one of the two, and the next run sends the version.
+
+To find a repeat before it is uploaded, run the same check on a folder of PNGs, one folder for each set:
+
+```sh
+apple-distribution-kit review screenshots --root distribution/app-store/screenshots
+```
+
+In a workflow, after the step that makes the pictures, `uses: ourostack/apple-distribution-kit/screenshots@main` with `root`.
+
+It exits 1 on a repeat. Size, shape and a slightly different layout don't hide one; how alike is too alike is `SAME_PICTURE` in `src/screenshots.ts`.
+
 ## CI Signing
 
 Ephemeral CI runners start with an empty keychain. If `xcodebuild -allowProvisioningUpdates` runs there with an App
