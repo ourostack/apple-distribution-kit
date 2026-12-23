@@ -27,10 +27,12 @@
     "node": ">=22"
   },
   "dependencies": {
+    "pngjs": "^7.0.0",
     "tough-cookie": "^6.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.14",
+    "@types/pngjs": "^6.0.5",
     "@vitest/coverage-v8": "^4.1.12",
     "typescript": "^5.8.3",
     "vitest": "^4.1.12"

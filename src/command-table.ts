@@ -156,6 +156,14 @@ const declared = [
     flags: { root: flag("string", "The project folder. Defaults to the current folder.") },
   }),
   defineCommand({
+    name: "review screenshots",
+    summary: "Check that no folder of App Store screenshots shows the same picture twice, at any size. Exits 1 on any repeat.",
+    effect: "private",
+    readOnly: true,
+    flags: { root: flag("string", "The screenshots, a folder for each set. Defaults to the current folder.") },
+    output: "{ ok, result: [{ set, screenshots, repeats }] }",
+  }),
+  defineCommand({
     name: "signing create-certificate",
     summary: "Create the long-lived CI signing certificate once.",
     effect: "others",
@@ -349,7 +357,7 @@ export const cli = defineCli({
   groups: {
     asc: "Check App Store Connect credentials, and read an API path (asc smoke, asc get)",
     developer: "Apple Developer portal: session, keys and Services IDs (status, keys, services)",
-    review: "App Review: state of each version (status), and the Guideline 4.8 login check (login-services)",
+    review: "App Review: state of each version (status), the Guideline 4.8 login check (login-services), and repeated pictures (screenshots)",
     signing: "Long-lived CI signing: certificate, keychain, profiles, and certificate revocation",
     store: "The App Store: send the newest build to review (release), pick its version number (next-version), check readiness (review-plan)",
     testflight: "TestFlight: plan and publish builds to beta groups",

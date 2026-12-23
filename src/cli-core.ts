@@ -10,6 +10,7 @@ import { readReviewStatusFromConfig, REVIEW_PLATFORMS, reviewTransition, type Re
 import { listingWords, readNextVersionFromConfig, releaseToAppStoreFromConfig } from "./app-store-release.js";
 import { redactSecrets } from "./redaction.js";
 import { checkLoginServices, collectLoginServiceSources } from "./login-services.js";
+import { repeatedScreenshots, screenshotFolders } from "./screenshots.js";
 import { signingCommand, type SigningCliDependencies } from "./signing-cli.js";
 import { developerCommand, type DeveloperCliDependencies } from "./developer-cli.js";
 import { EXIT } from "./exit-codes.js";
@@ -176,6 +177,9 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
     if (command === "review" && subcommand === "login-services") {
       return reviewLoginServicesCommand(io, json, args);
     }
+    if (command === "review" && subcommand === "screenshots") {
+      return reviewScreenshotsCommand(io, json, optionValue(args, "--root") ?? process.cwd());
+    }
     if (command === "asc" && subcommand === "get") {
       return ascGetCommand(io, json, args, dependencies.getAppStoreConnect ?? getAppStoreConnect);
     }
@@ -313,6 +317,21 @@ async function reviewLoginServicesCommand(io: CliIo, json: boolean, args: string
     );
   }
   return passed ? 0 : 1;
+}
+
+async function reviewScreenshotsCommand(io: CliIo, json: boolean, root: string): Promise<number> {
+  try {
+    const sets = (await screenshotFolders(root)).map(({ set, shots }) => ({ set, screenshots: shots.length, repeats: repeatedScreenshots(shots) }));
+    if (sets.length === 0) throw new Error(`No PNG screenshots under ${root}`);
+    const passed = sets.every(({ repeats }) => repeats.length === 0);
+    if (json) io.stdout(`${JSON.stringify({ ok: passed, result: sets }, null, 2)}\n`);
+    for (const { set, screenshots, repeats } of json ? [] : sets) {
+      io.stdout(repeats.map((pair) => `FAIL ${set}: ${pair} show the same picture\n`).join("") || `${set}: ${screenshots} screenshots, all different\n`);
+    }
+    return passed ? 0 : 1;
+  } catch (error) {
+    return fail(io, json, EXIT.noInput, { code: "screenshots_failed", message: (error as Error).message });
+  }
 }
 
 async function ascGetCommand(

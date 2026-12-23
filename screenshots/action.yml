@@ -1,0 +1,17 @@
+name: Every screenshot is different
+description: Fails when a folder of App Store screenshots shows the same picture twice, at any size.
+inputs:
+  root: { description: "The screenshots, a folder of PNGs for each set", required: true }
+runs:
+  using: composite
+  steps:
+    - name: Build the kit
+      shell: bash
+      working-directory: ${{ github.action_path }}/..
+      run: npm ci --loglevel=error && npm run build
+    - name: Compare the pictures in each set
+      shell: bash
+      env:
+        ROOT: ${{ inputs.root }}
+        KIT: ${{ github.action_path }}/../dist/cli.js
+      run: node "$KIT" review screenshots --root "$ROOT"

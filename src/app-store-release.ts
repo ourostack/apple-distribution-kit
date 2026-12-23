@@ -1,5 +1,6 @@
 import { AppStoreConnectError, createAppStoreConnectClient, loadAscAuth, type AppStoreConnectClient } from "./asc.js";
 import { DEFAULT_WHATS_NEW, sendWhatsNew, takenOutLine } from "./whats-new.js";
+import { repeatedOnAppStore } from "./screenshots.js";
 import { LIVE_STATES, REJECTED_STATES, RELEASING_STATES, type ReviewPlatform } from "./review.js";
 
 /**
@@ -99,6 +100,8 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   /** The last rejection was answered: send the newest of `builds`, which should then be only those with the fix. */
   rejectionHandled?: boolean;
   sleep?: (ms: number) => Promise<void>;
+  /** Reads a screenshot from Apple's picture service. */
+  fetchPicture?: typeof fetch;
 }): Promise<AppStoreRelease> {
   const sleep = input.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const { platform } = input;
@@ -159,16 +162,21 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: {
   // wrote on the version stays, so a translation is never replaced by the notes shared between languages.
   const plain: string[] = [];
   const refused: string[] = [];
+  const words = list(await client.get(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations`, { limit: "50" }))
+    .map((raw) => ({ id: String(raw.id), language: String(attributes(raw).locale ?? raw.id), written: attributes(raw).whatsNew }));
   if (live) {
     const forThis = input.whatsNewFor === undefined || input.whatsNewFor === build.version;
-    for (const words of list(await client.get(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations`, { limit: "50" }))) {
-      const { locale, whatsNew: written } = attributes(words);
-      const language = String(locale ?? words.id);
+    for (const { id, language, written } of words) {
       const own = forThis ? input.whatsNewByLanguage?.[language] : undefined;
       const wanted = own ?? (written && written !== DEFAULT_WHATS_NEW ? String(written) : (forThis ? input.whatsNew : undefined) ?? DEFAULT_WHATS_NEW);
       if (wanted === DEFAULT_WHATS_NEW) plain.push(language);
-      if (wanted !== written) refused.push(...(await patch(client, "appStoreVersionLocalizations", String(words.id), { whatsNew: wanted })));
+      if (wanted !== written) refused.push(...(await patch(client, "appStoreVersionLocalizations", id, { whatsNew: wanted })));
     }
+  }
+  // Apple locks a version's pictures once it is sent, so this is the last moment to change them.
+  const repeats = (await Promise.all(words.map((localization) => repeatedOnAppStore(client, localization, input.fetchPicture)))).flat();
+  if (repeats.length > 0) {
+    throw new Error(`${build.version} (${build.number}) is ready but was not sent, because its listing shows the same picture twice: ${repeats.join("; ")}. Replace or remove one of each pair; then this works again.`);
   }
   await submit(client, appId, platform, versionId);
   return {

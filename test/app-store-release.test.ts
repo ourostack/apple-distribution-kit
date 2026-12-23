@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -20,6 +20,8 @@ interface Store {
   languages?: Record<string, string | null>;
   /** Whether the version already releases in phases, or the error reading that gives. 404 when left out, as Apple answers. */
   phased?: boolean | Error;
+  /** What App Store Connect answers for a language's screenshot sets. */
+  pictures?: object;
 }
 
 /** A made-up App Store Connect that keeps state, so a test sees what the whole run leaves behind. */
@@ -56,6 +58,7 @@ function fakeStore(store: Store) {
       if (store.languages) return { data: Object.entries(store.languages).map(([locale, whatsNew]) => ({ id: `L-${locale}`, attributes: { locale, whatsNew } })) };
       return { data: [{ id: "L1", ...(store.words === undefined ? {} : { attributes: { locale: "en-US", whatsNew: store.words } }) }] };
     }
+    if (path.endsWith("/appScreenshotSets")) return store.pictures ?? { data: [] };
     if (path === "/v1/reviewSubmissions") {
       return { data: (store.submissions ?? []).filter(({ state }) => query["filter[state]"]!.split(",").includes(state)).map(({ id, submittedDate }) => ({ id, attributes: { submittedDate } })) };
     }
@@ -311,6 +314,17 @@ describe("releaseToAppStore", () => {
     const fake = fakeStore({ versions: [live], builds: [newer], submissions: [{ id: "S1", state: "READY_FOR_REVIEW", items: [{ id: "I1" }] }] });
     await expect(run(fake)).rejects.toThrow(/also holds something/);
     expect(fake.writes.join()).not.toContain("reviewSubmissions/S1");
+  });
+
+  it("holds a version whose listing shows the same picture twice, while its pictures can still change", async () => {
+    const picture = await readFile(new URL("fixtures/screenshots/duo-november/inner-01-unfold.png", import.meta.url));
+    const shot = (id: string) => ({ id, attributes: { fileName: `${id}.png`, imageAsset: { templateUrl: "https://pictures.example/{w}x{h}bb.{f}" } } });
+    const fake = fakeStore({ versions: [live], builds: [newer], languages: { "en-US": null }, pictures: {
+      data: [{ id: "SET", attributes: { screenshotDisplayType: "APP_IPHONE_DUO" }, relationships: { appScreenshots: { data: [{ id: "inner" }, { id: "outer" }] } } }],
+      included: [shot("inner"), shot("outer")]
+    } });
+    await expect(run(fake, { fetchPicture: async () => new Response(picture) })).rejects.toThrow(/was not sent.*inner\.png and outer\.png \(APP_IPHONE_DUO, en-US\)/);
+    expect(fake.writes.join()).not.toContain("reviewSubmissions");
   });
 
   it("does nothing with no build, or when the newest is already live", async () => {
