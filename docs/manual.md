@@ -236,6 +236,16 @@ Apple names these only when you submit (Poopalz, 2026-12-22), so settle them fir
 
 - **A price.** A new app already has a price schedule with no price in it. `GET /v1/appPriceSchedules/<id>/manualPrices` must list one, even for a free app.
 - **App Compliance, in App Store Connect on the web:** the regulated medical device declaration (Health & Fitness and Medical apps), and for mainland China the Security Assessment and AI-generated content declarations.
+- **Answers for App Review.** Apple sent Poopalz 1.0 back for these on 2026-12-23 (guideline 2.1, "Information Needed - New App Submission"), and any new app can get the same request. Have them ready before you submit:
+  1. A recording from a real iPhone, iPad or Mac on the latest system, starting with the app opening. It shows the usual path and, where the app has them, sign-up, sign-in, account deletion, reporting and blocking, and anything paid. A simulator recording is not what Apple asks for.
+  2. What the app is for and who it is for.
+  3. How to reach its main features, with a demo sign-in or sample files if they need one.
+  4. The outside services it relies on, such as sign-in, payments, data or AI.
+  5. What differs by region, or that nothing does.
+  6. Papers for a regulated field or for someone else's protected material.
+  7. What In-App Purchase sells, if anything.
+
+  Put 2 to 7 in a text file, written from what the submitted build really does, and pass it as `store release --first --review-notes answers.txt`.
 
 ## App Review: watching and reading rejections
 
