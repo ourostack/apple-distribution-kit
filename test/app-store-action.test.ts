@@ -92,6 +92,15 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     expect(unreadable.asked).toMatch(/--builds 0 /);
   });
 
+  it("finishes a first version's resend that stopped half way, when Apple no longer calls it rejected", async () => {
+    const unfinished = { result: { state: "not-approved-yet", summary: "Nothing was sent." } };
+    const { asked } = await runAction({ answers: [unfinished, submitted], issues: [rejection("CLOSED")] });
+    expect(asked).toMatch(/--builds 9,20 [\s\S]*--first --rejection-handled --json/);
+    expect(asked).toContain("--add-label resubmitted");
+    const quiet = await runAction({ answers: [unfinished], issues: [rejection("CLOSED", "resubmitted")] });
+    expect(quiet.asked).not.toMatch(/--first|issue (create|edit)/);
+  });
+
   it("never reuses an answer for a second rejection, and closes an issue answered in App Store Connect", async () => {
     const again = await runAction({ answers: [rejected], issues: [rejection("CLOSED", "resubmitted")] });
     expect(again.asked).toContain("issue create");

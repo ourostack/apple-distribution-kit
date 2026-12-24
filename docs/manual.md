@@ -220,7 +220,8 @@ Every input is described in [`app-store/action.yml`](../app-store/action.yml), s
 - **What's New** comes from the listing file, `distribution/app-store.json`, when `version.versionString` there is the version being sent, so old notes never repeat. The action reads that file from the commit of the build it sends, so notes merged with a later fix wait for the build that has it. A correction to the notes alone needs a new build too, except in answer to a rejection, which uses the file on main. A listing your workflow makes is in no commit, and is used as it is. Each language's own `localizations.<language>.whatsNew` is written for that language, over what the version had, so a newer build brings its own notes. A language without its own keeps what someone wrote in App Store Connect, or else gets `version.whatsNew`. A language left with nothing gets "Fixes and improvements.", and the run warns and names it. A character App Store Connect refuses, such as 💪, is taken out of the notes, and the run says which.
 - **Phased release**: `"phasedRelease": true` under `version` releases each update over 7 days, as Apple offers.
 - **A version approved for manual release** is released: an app that adds this file releases automatically.
-- **The first submission** is the app team's: `store release --first`.
+- **The first submission** is the app team's: `store release --first`. If Apple rejects it, that is handled like any other rejection.
+- **Answers App Review wants in its notes**: `store release --rejection-handled --builds <build> --review-notes answers.txt` replaces the notes and sends the build again. Apple copies the notes to each later version, so send them once.
 
 ### What stops a first submission
 

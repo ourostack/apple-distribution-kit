@@ -144,12 +144,14 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
         const own = optionValue(args, "--build-listings");
         const read = (file: string) => listingWords(JSON.parse(readFileSync(file, "utf8")));
         const builds = optionValue(args, "--builds");
+        const notes = optionValue(args, "--review-notes");
         const result = await (dependencies.releaseToAppStore ?? releaseToAppStoreFromConfig)({
           ...common,
           platform: (optionValue(args, "--platform") ?? "IOS") as ReviewPlatform,
           first: args.includes("--first"),
           rejectionHandled: args.includes("--rejection-handled"),
           ...(builds !== undefined ? { builds: builds.split(",") } : {}),
+          ...(notes !== undefined ? { reviewNotes: readFileSync(notes, "utf8").trim() } : {}),
           ...(listing ? read(listing) : {}),
           ...(own ? { listingOf: (build: string) => (existsSync(join(own, `${build}.json`)) ? read(join(own, `${build}.json`)) : undefined) } : {})
         });

@@ -52,6 +52,7 @@ const declared = [
       first: flag("boolean", "Also submit an app Apple has never approved."),
       builds: flag("string", "Only these build numbers may go public, with commas between. Defaults to every processed build."),
       "rejection-handled": flag("boolean", "The last rejection was answered, so send again. Name the builds that have the fix with --builds."),
+      "review-notes": flag("string", "A text file that replaces the notes App Review reads, such as the answers it asked for. Without it the notes stay as they are."),
       config,
     },
     output: "{ ok, result: { state, summary, version, build, plainWhatsNew, takenOut } }",
