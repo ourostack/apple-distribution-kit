@@ -15,6 +15,7 @@ function mac({ signed, profile, file, app = "Example.app" }: { signed?: Said; pr
     ran,
     execute: async (argv: string[]) => {
       ran.push(argv[0]!);
+      if (argv[0] === "gh") return { exitCode: 0, stdout: '{"name":"Feel / Example on iPhone Duo","conclusion":"success"}', stderr: "" };
       if (argv[0] === "unzip") await mkdir(join(argv.at(-1)!, "Payload", app), { recursive: true });
       if (argv[0] === "plutil") return plist(argv.at(-1)!.endsWith("signed.plist") ? signed : argv.at(-1)!.endsWith("profile.plist") ? profile : file);
       return { exitCode: 0, stdout: "", stderr: "" };

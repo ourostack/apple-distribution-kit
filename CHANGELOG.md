@@ -9,6 +9,7 @@
 
 ## Unreleased
 
+- `xcode run --kind altool-upload --platform ios` stops unless Ouro Feel passed on the exact commit in the checkout, on an iPhone Duo folded shut and every other phone it ran on. Ari found a chat he couldn't read and a clock that vanished in builds no Feel check had seen (2026-12-24). See the manual, "TestFlight Lane".
 - `xcode run --kind altool-upload` and `altool-validate` stop when the `.ipa` allows push in its profile but was signed without it, or lacks anything in the file you pass as `--entitlements`. Five builds of Housesitter went to TestFlight that no notification could ever reach, because an unsigned archive drops its entitlements and the export says nothing.
 - `store release` and the `app-store` action leave a version that waits for review alone, so it keeps its place in Apple's queue; the next run after it goes live sends the newest build. Before, each newer build took it back and the wait started again: Anyhoo 1.1 lost its place three times in two days. `store next-version` now gives new builds the number after the waiting one, so move the kit your TestFlight workflow uses too. For a serious fault, `store release --replace-waiting` still replaces a waiting build.
 - `store release --review-notes <file>` replaces the notes App Review reads before it sends, for a rejection that asks for answers there. A rejected first version is now handled like any other rejection: the `app-store` action opens its issue and sends it again once that closes. Before, it answered "not approved yet" and said nothing.
