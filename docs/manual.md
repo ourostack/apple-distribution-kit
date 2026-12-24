@@ -114,6 +114,12 @@ the app's profile allows push but the signature lacks `aps-environment`. Pass
 An archive made with `CODE_SIGNING_ALLOWED=NO` loses its entitlements, and the
 export signs without them and says nothing.
 
+An iPhone upload needs [Ouro Feel](https://github.com/ourostack/ouro-ui-apple/blob/main/docs/ouro-feel/README.md)
+to have passed on the exact commit in the checkout. Run the upload from the app's checkout, with `gh` able to read the
+repository's checks (`GH_TOKEN`, and `checks: read` in Actions). On the commit you ship, call `feel-phones.yml` with the
+iPhone Duo in its `phones` and make the upload wait for it. A run on the pull request doesn't count: merging makes a new
+commit. The upload stops with `feel_not_run`, sending nothing, when the Duo's job is missing or any phone's job failed.
+
 The upload passes altool `--wait`, so it returns only once App Store Connect has
 processed the build, which can take an hour. A caller that polls processing
 itself (for example with `asc get --path /v1/builds`) passes `--no-wait`, and the

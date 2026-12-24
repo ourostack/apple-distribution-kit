@@ -30,6 +30,7 @@ import {
   type XcodeCommandInput,
   type XcodeCommandKind
 } from "./xcode-runner.js";
+import { missingFeelRun } from "./feel-run.js";
 import { missingPermissions } from "./signed-app.js";
 
 export interface CliIo {
@@ -606,6 +607,10 @@ async function xcodeRunCommand(
           message: `The signed app lacks ${missing.join(", ")}, so what needs it will never work on a device. Nothing was sent. Archiving with CODE_SIGNING_ALLOWED=NO drops entitlements: before the export, run codesign -f -s - --entitlements <file> on the app inside the archive.`
         });
       }
+    }
+    if (modeValue === "apply" && commandInput.kind === "altool-upload" && commandInput.platform === "ios") {
+      const why = await missingFeelRun(execute);
+      if (why) return fail(io, json, EXIT.invalid, { code: "feel_not_run", message: `${why} Nothing was sent.` });
     }
     const result = await runXcodeCommand({ command, mode: modeValue, execute });
     const redactedResult = redactXcodeRunResult(result);
