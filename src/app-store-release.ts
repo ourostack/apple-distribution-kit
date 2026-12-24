@@ -5,18 +5,19 @@ import { LIVE_STATES, REJECTED_STATES, RELEASING_STATES, type ReviewPlatform } f
 
 /**
  * Keeps the App Store on the newest TestFlight build. Once an app has had one version approved, `releaseToAppStore`
- * sends the newest build to App Review with automatic release, and replaces a build that is still waiting. It is safe
- * to run at any time: it reads where things stand and does only what is left. App Review stops it in two places: a
- * version under review is left alone, and a rejected one waits until it is told that the rejection was answered.
+ * sends the newest build to App Review with automatic release. It is safe to run at any time: it reads where things
+ * stand and does only what is left. App Review stops it in two places: a version with App Review is left alone, because
+ * taking back one that waits sends it to the end of Apple's queue, and a rejected one waits until it is told that the
+ * rejection was answered.
  */
-const WAITING = ["WAITING_FOR_REVIEW"];
-const UNDER_REVIEW = ["IN_REVIEW", "WAITING_FOR_EXPORT_COMPLIANCE", ...RELEASING_STATES];
+const WAITING = "WAITING_FOR_REVIEW";
+const WITH_APP_REVIEW = [WAITING, "IN_REVIEW", "WAITING_FOR_EXPORT_COMPLIANCE", ...RELEASING_STATES];
 // READY_FOR_REVIEW is added to a submission that nobody sent yet, so a run that stopped half way finishes from here.
 const EDITABLE = ["PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "DEVELOPER_REJECTED", ...REJECTED_STATES];
 const APPROVED_ONCE = [...LIVE_STATES, "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE", "DEVELOPER_REMOVED_FROM_SALE"];
 
 export type AppStoreReleaseState =
-  | "submitted" | "waiting" | "under-review" | "up-to-date"
+  | "submitted" | "under-review" | "up-to-date"
   /** The newest build carries a version number that is already live, so Apple can't take it: build again. */
   | "needs-build"
   | "rejected"
@@ -69,11 +70,12 @@ export function compareVersions(a: string, b: string): number {
 
 /**
  * The version number the next build should carry. Apple closes a number once it is approved, so a project that never
- * changes its own would stop at one release: past that, this counts up the last part (1.1, 1.1.1, 1.1.2).
+ * changes its own would stop at one release: past that, this counts up the last part (1.1, 1.1.1, 1.1.2). A version with
+ * App Review counts as closed, because the next build goes out after it.
  */
 export function nextVersion(project: string, versions: readonly { version: string; state: string }[]): string {
   const highest = (open: boolean) => versions
-    .filter(({ state }) => [...EDITABLE, ...WAITING].includes(state) === open)
+    .filter(({ state }) => EDITABLE.includes(state) === open)
     .map(({ version }) => version).sort(compareVersions).at(-1);
   const closed = highest(false);
   const candidate = [project, highest(true) ?? project].sort(compareVersions).at(-1)!;
@@ -104,6 +106,8 @@ export interface ReleaseInput {
   first?: boolean;
   /** The last rejection was answered: send the newest of `builds`, which should then be only those with the fix. */
   rejectionHandled?: boolean;
+  /** Take a waiting version back to send a newer build, for a serious fault: its wait for review starts again. */
+  replaceWaiting?: boolean;
   /** Replaces the notes App Review reads. Left out, they stay: Apple copies them to each new version. */
   reviewNotes?: string;
   sleep?: (ms: number) => Promise<void>;
@@ -125,10 +129,14 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
     await client.request({ method: "POST", path: "/v1/appStoreVersionReleaseRequests", body: { data: { type: "appStoreVersionReleaseRequests", relationships: { appStoreVersion: ref("appStoreVersions", approved.id) } } } });
     return { state: "under-review", version: approved.version, summary: `Apple approved ${approved.version}, and it was waiting for someone to release it, so it was released.` };
   }
-  const underReview = versions.find(({ state }) => UNDER_REVIEW.includes(state));
-  if (underReview) return leftAlone(underReview);
+  const withApple = versions.find(({ state }) => WITH_APP_REVIEW.includes(state));
+  const replacing = input.replaceWaiting && withApple?.state === WAITING;
+  if (withApple && !replacing) {
+    if (withApple.state === WAITING && withApple.releaseType === "MANUAL") await patch(client, "appStoreVersions", withApple.id, { releaseType: "AFTER_APPROVAL" });
+    return leftAlone(withApple);
+  }
 
-  let open = versions.find(({ state }) => [...EDITABLE, ...WAITING].includes(state));
+  const open = withApple ?? versions.find(({ state }) => EDITABLE.includes(state));
   const rejected = open && REJECTED_STATES.includes(open.state) ? open : undefined;
   if (rejected && !input.rejectionHandled) {
     return { state: "rejected", version: rejected.version, summary: `App Review rejected ${rejected.version} (${rejected.state}). Read the reason and fix it, then pass --rejection-handled, with --builds for the builds that have the fix.` };
@@ -148,14 +156,9 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
       : { state: "needs-build", version: build.version, build: build.number, summary: `Build ${build.number} is ${build.version}, and ${live.version} is already approved, so Apple won't take it. Build again with the number from store next-version.` };
   }
 
-  if (open && WAITING.includes(open.state)) {
-    if ((await attachedBuild(client, open.id)) === build.id) {
-      if (open.releaseType === "MANUAL") await patch(client, "appStoreVersions", open.id, { releaseType: "AFTER_APPROVAL" });
-      return { state: "waiting", version: open.version, build: build.number, summary: `${open.version} (${build.number}) is already waiting for review.${input.reviewNotes === undefined ? "" : " Its notes were not changed."}` };
-    }
-    const settled = await withdraw(client, appId, platform, open.id, sleep);
-    if (UNDER_REVIEW.includes(settled.state)) return leftAlone(settled);
-    open = settled;
+  if (withApple) {
+    if ((await attachedBuild(client, withApple.id)) === build.id) return leftAlone(withApple);
+    await withdraw(client, appId, platform, withApple.id, sleep);
   }
 
   const listing: ListingWords = input.listingOf?.(build.number) ?? input;
@@ -219,19 +222,13 @@ function leftAlone({ version, state }: Version): AppStoreRelease {
   return { state: "under-review", version, summary: `${version} is ${state}, so it was left alone. The next run after it goes live sends the newest build.` };
 }
 
-/** Takes a waiting version back so its build can change. Apple may start the review first; then the version stays with it. */
-async function withdraw(client: AppStoreConnectClient, appId: string, platform: ReviewPlatform, versionId: string, sleep: (ms: number) => Promise<void>): Promise<Version> {
-  for (const { id } of await submissions(client, appId, platform, "WAITING_FOR_REVIEW")) {
-    if (!(await itemsForVersion(client, String(id), versionId, "withdraw"))) continue;
-    try {
-      await patch(client, "reviewSubmissions", String(id), { canceled: true });
-    } catch (error) {
-      if (!(error instanceof AppStoreConnectError && error.status === 409)) throw error;
-    }
+/** Takes a waiting version back so its build can change. Apple refuses once the review has started. */
+async function withdraw(client: AppStoreConnectClient, appId: string, platform: ReviewPlatform, versionId: string, sleep: (ms: number) => Promise<void>): Promise<void> {
+  for (const { id } of await submissions(client, appId, platform, WAITING)) {
+    if (await itemsForVersion(client, String(id), versionId, "withdraw")) await patch(client, "reviewSubmissions", String(id), { canceled: true });
   }
   for (let attempt = 0; attempt < 30; attempt += 1) {
-    const version = (await readVersions(client, appId, platform)).find(({ id }) => id === versionId);
-    if (version && !WAITING.includes(version.state)) return version;
+    if ((await readVersions(client, appId, platform)).some(({ id, state }) => id === versionId && EDITABLE.includes(state))) return;
     await sleep(10_000);
   }
   throw new Error("Apple did not take the waiting version back within 5 minutes. Nothing else was changed; run this again.");

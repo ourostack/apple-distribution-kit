@@ -150,6 +150,7 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
           platform: (optionValue(args, "--platform") ?? "IOS") as ReviewPlatform,
           first: args.includes("--first"),
           rejectionHandled: args.includes("--rejection-handled"),
+          replaceWaiting: args.includes("--replace-waiting"),
           ...(builds !== undefined ? { builds: builds.split(",") } : {}),
           ...(notes !== undefined ? { reviewNotes: readFileSync(notes, "utf8").trim() } : {}),
           ...(listing ? read(listing) : {}),

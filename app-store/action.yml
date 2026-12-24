@@ -1,7 +1,8 @@
 name: App Store
 description: >-
   Keeps the App Store on the newest TestFlight build. Once Apple has approved an app, every run sends the newest build
-  to App Review with automatic release and replaces one still waiting. A rejection becomes an issue in the app's repo.
+  to App Review with automatic release, unless a version is already with App Review: that one keeps its place, and the
+  next run after it goes live sends the newest build. A rejection becomes an issue in the app's repo.
 inputs:
   bundle-id: { description: "The app's bundle id", required: true }
   platforms: { description: "IOS, MAC_OS, or both with a space between", default: IOS }

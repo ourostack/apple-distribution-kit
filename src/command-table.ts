@@ -41,7 +41,7 @@ const declared = [
   }),
   defineCommand({
     name: "store release",
-    summary: "Send the newest TestFlight build to App Review with automatic release, replacing one still waiting. Safe to run at any time: it does only what is left.",
+    summary: "Send the newest TestFlight build to App Review with automatic release. A version already with App Review is left alone, and the next run after it goes live sends the newest build. Safe to run at any time: it does only what is left.",
     effect: "others",
     why: "required",
     flags: {
@@ -52,6 +52,7 @@ const declared = [
       first: flag("boolean", "Also submit an app Apple has never approved."),
       builds: flag("string", "Only these build numbers may go public, with commas between. Defaults to every processed build."),
       "rejection-handled": flag("boolean", "The last rejection was answered, so send again. Name the builds that have the fix with --builds."),
+      "replace-waiting": flag("boolean", "Take back a version that waits for review and send the newest build in its place. Only for a serious fault: the wait for review starts again."),
       "review-notes": flag("string", "A text file that replaces the notes App Review reads, such as the answers it asked for. Without it the notes stay as they are."),
       config,
     },
