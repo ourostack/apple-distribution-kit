@@ -68,6 +68,7 @@ export {
   planTestFlightSubmission,
   publishTestFlightRequests
 } from "./testflight.js";
+export { missingPermissions } from "./signed-app.js";
 export { buildXcodeCommand, executeRawCommand, parseXcodeResult, runXcodeCommand, XcodeRunnerError } from "./xcode-runner.js";
 export { resolveManifestPath } from "./manifest-path.js";
 export {

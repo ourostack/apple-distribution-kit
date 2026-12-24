@@ -108,6 +108,12 @@ apple-distribution-kit xcode run \
   --json
 ```
 
+Before it sends an `.ipa`, the kit reads the main app's signature. It stops when
+the app's profile allows push but the signature lacks `aps-environment`. Pass
+`--entitlements MyApp/MyApp.entitlements` to check everything that file asks for.
+An archive made with `CODE_SIGNING_ALLOWED=NO` loses its entitlements, and the
+export signs without them and says nothing.
+
 The upload passes altool `--wait`, so it returns only once App Store Connect has
 processed the build, which can take an hour. A caller that polls processing
 itself (for example with `asc get --path /v1/builds`) passes `--no-wait`, and the

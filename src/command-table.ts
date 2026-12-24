@@ -108,7 +108,7 @@ const declared = [
       mode: mode(["dry-run", "apply"]),
       path: flag("string", "The file to act on."),
       identity: flag("string", "The signing identity."),
-      entitlements: flag("string", "An entitlements plist."),
+      entitlements: flag("string", "An entitlements plist: what codesign signs with, or what altool checks an .ipa was signed with."),
       component: flag("string", "The component to package."),
       "install-location": flag("string", "Where the installer package installs."),
       output: flag("string", "Where the output is written."),
