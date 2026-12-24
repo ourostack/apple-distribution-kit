@@ -30,6 +30,7 @@ import {
   type XcodeCommandInput,
   type XcodeCommandKind
 } from "./xcode-runner.js";
+import { missingPermissions } from "./signed-app.js";
 
 export interface CliIo {
   stdout: (chunk: string) => void;
@@ -597,6 +598,15 @@ async function xcodeRunCommand(
 
   try {
     const command = buildXcodeCommand(commandInput);
+    if (modeValue === "apply" && (commandInput.kind === "altool-upload" || commandInput.kind === "altool-validate")) {
+      const missing = await missingPermissions(commandInput.packagePath, optionValue(args, "--entitlements"), execute);
+      if (missing.length) {
+        return fail(io, json, EXIT.invalid, {
+          code: "permission_missing",
+          message: `The signed app lacks ${missing.join(", ")}, so what needs it will never work on a device. Nothing was sent. Archiving with CODE_SIGNING_ALLOWED=NO drops entitlements: before the export, run codesign -f -s - --entitlements <file> on the app inside the archive.`
+        });
+      }
+    }
     const result = await runXcodeCommand({ command, mode: modeValue, execute });
     const redactedResult = redactXcodeRunResult(result);
     if (json) {
