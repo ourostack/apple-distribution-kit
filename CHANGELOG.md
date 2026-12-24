@@ -9,6 +9,8 @@
 
 ## Unreleased
 
+- `store release --review-notes <file>` replaces the notes App Review reads before it sends, for a rejection that asks for answers there. A rejected first version is now handled like any other rejection: the `app-store` action opens its issue and sends it again once that closes. Before, it answered "not approved yet" and said nothing.
+- The kit builds itself when it is installed, so `npx github:ourostack/apple-distribution-kit <command>` works without a clone.
 - The `app-store` action takes What's New from the commit of the build it sends, not from main. Anyhoo's build 131 went to App Review with notes for a fix that only the next build had. `store release` takes `--build-listings <dir>` for this.
 - `review screenshots --root <dir>` fails when a folder of App Store screenshots shows the same picture twice, at any size. `store release` and the `app-store` action read the listing's own pictures and hold a version with a repeat before sending it, because Apple locks them after that. See the manual, "Pre-submission: every screenshot is different".
 - What's New no longer stops a release when App Store Connect refuses a character in it, such as 💪. `testflight publish` and `store release` read the refused characters from Apple's answer, send the notes again without them, and say what was taken out.

@@ -20,7 +20,7 @@ export type AppStoreReleaseState =
   /** The newest build carries a version number that is already live, so Apple can't take it: build again. */
   | "needs-build"
   | "rejected"
-  /** No version has been approved yet: the first submission is the app team's to make, with `first`. */
+  /** Nothing has been approved or rejected yet: the first submission is the app team's to make, with `first`. */
   | "not-approved-yet";
 
 export interface AppStoreRelease {
@@ -104,6 +104,8 @@ export interface ReleaseInput {
   first?: boolean;
   /** The last rejection was answered: send the newest of `builds`, which should then be only those with the fix. */
   rejectionHandled?: boolean;
+  /** Replaces the notes App Review reads. Left out, they stay: Apple copies them to each new version. */
+  reviewNotes?: string;
   sleep?: (ms: number) => Promise<void>;
   /** Reads a screenshot from Apple's picture service. */
   fetchPicture?: typeof fetch;
@@ -114,7 +116,7 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
   const { platform } = input;
   const appId = await findApp(client, input.bundleId);
   const versions = await readVersions(client, appId, platform);
-  if (!input.first && !versions.some(({ state }) => APPROVED_ONCE.includes(state))) {
+  if (!input.first && !versions.some(({ state }) => [...APPROVED_ONCE, ...REJECTED_STATES].includes(state))) {
     return { state: "not-approved-yet", summary: "App Review has not approved a version of this app yet, so nothing was sent. Make the first submission with --first." };
   }
 
@@ -162,6 +164,11 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
     body: { data: { type: "appStoreVersions", attributes: { platform, versionString: build.version, releaseType: "AFTER_APPROVAL" }, relationships: { app: ref("apps", appId) } } }
   }));
   await patch(client, "appStoreVersions", versionId, { versionString: build.version, releaseType: "AFTER_APPROVAL" }, { build: ref("builds", build.id) });
+  if (input.reviewNotes !== undefined) {
+    const { data } = (await client.get(`/v1/appStoreVersions/${versionId}/appStoreReviewDetail`)) as { data: { id: string } | null };
+    if (!data) throw new Error(`${build.version} has no App Review contact, which its notes are kept with. Add the contact in App Store Connect; then this works again.`);
+    await patch(client, "appStoreReviewDetails", data.id, { notes: input.reviewNotes });
+  }
   if (listing.phasedRelease && !(await hasPhasedRelease(client, versionId))) {
     await client.request({ method: "POST", path: "/v1/appStoreVersionPhasedReleases", body: { data: { type: "appStoreVersionPhasedReleases", attributes: { phasedReleaseState: "INACTIVE" }, relationships: { appStoreVersion: ref("appStoreVersions", versionId) } } } });
   }

@@ -19,7 +19,7 @@ runs:
     - name: Build the kit
       shell: bash
       working-directory: ${{ github.action_path }}/..
-      run: npm ci --loglevel=error && npm run build
+      run: npm ci --loglevel=error
     - name: Send the newest build to the App Store
       shell: bash
       env:

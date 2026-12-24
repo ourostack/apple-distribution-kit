@@ -20,6 +20,8 @@ interface Store {
   languages?: Record<string, string | null>;
   /** Whether the version already releases in phases, or the error reading that gives. 404 when left out, as Apple answers. */
   phased?: boolean | Error;
+  /** Whether the version has App Review contact details, which hold its notes. */
+  contact?: boolean;
   /** What App Store Connect answers for a language's screenshot sets. */
   pictures?: object;
 }
@@ -54,6 +56,7 @@ function fakeStore(store: Store) {
       if (store.phased instanceof Error) throw store.phased;
       return { data: store.phased ? { id: "P1" } : null };
     }
+    if (path.endsWith("/appStoreReviewDetail")) return { data: store.contact ? { id: "D1" } : null };
     if (path.endsWith("/appStoreVersionLocalizations")) {
       if (store.languages) return { data: Object.entries(store.languages).map(([locale, whatsNew]) => ({ id: `L-${locale}`, attributes: { locale, whatsNew } })) };
       return { data: [{ id: "L1", ...(store.words === undefined ? {} : { attributes: { locale: "en-US", whatsNew: store.words } }) }] };
@@ -276,6 +279,33 @@ describe("releaseToAppStore", () => {
     expect(fixed.writes.slice(-2)).toEqual(["PATCH /v1/reviewSubmissionItems/I1", "PATCH /v1/reviewSubmissions/S1"]);
   });
 
+  it("treats a rejected first version like any other, and leaves one that is waiting to the app team", async () => {
+    const first = (state: string) => fakeStore({
+      versions: [{ id: "V1", version: "1.0", state, build: "B1" }], builds: [older],
+      submissions: [{ id: "S1", state: "UNRESOLVED_ISSUES", items: [{ id: "I1", version: "V1", state: "REJECTED" }] }]
+    });
+    await expect(run(first("REJECTED"))).resolves.toMatchObject({ state: "rejected", version: "1.0" });
+    const answered = first("REJECTED");
+    await expect(run(answered, { rejectionHandled: true })).resolves.toMatchObject({ state: "submitted", build: "10" });
+    expect(answered.writes).toEqual(["PATCH /v1/appStoreVersions/V1", "PATCH /v1/reviewSubmissionItems/I1", "PATCH /v1/reviewSubmissions/S1"]);
+    await expect(run(first("WAITING_FOR_REVIEW"))).resolves.toMatchObject({ state: "not-approved-yet" });
+  });
+
+  it("puts the answers for App Review in the notes before it sends, and otherwise leaves the notes alone", async () => {
+    const store = (contact: boolean): Store => ({ versions: [live, { id: "V2", version: "1.0.1", state: "PREPARE_FOR_SUBMISSION" }], builds: [newer], contact });
+    const answered = fakeStore(store(true));
+    await run(answered, { reviewNotes: "1. The recording" });
+    const at = answered.writes.indexOf("PATCH /v1/appStoreReviewDetails/D1");
+    expect(answered.bodies[at]).toMatchObject({ attributes: { notes: "1. The recording" } });
+    expect(at).toBeLessThan(answered.writes.indexOf("POST /v1/reviewSubmissions"));
+    const plain = fakeStore(store(true));
+    await run(plain);
+    expect(plain.writes.join()).not.toContain("appStoreReviewDetails");
+    const missing = fakeStore(store(false));
+    await expect(run(missing, { reviewNotes: "Notes" })).rejects.toThrow(/no App Review contact/);
+    expect(missing.writes.join()).not.toContain("reviewSubmissions");
+  });
+
   it("sends the fix on the next run when a run stops after attaching it", async () => {
     const fake = fakeStore({
       versions: [live, { id: "V2", version: "1.0.1", state: "REJECTED", build: "B2" }], builds: [newer],
@@ -415,6 +445,10 @@ describe("the store commands", () => {
     const json = await cli.run("store", "release", "--bundle-id", "app.example", "--platform", "MAC_OS", "--first", "--builds", "10,20", "--rejection-handled", "--listing", listing, "--json");
     expect(JSON.parse(json.text)).toEqual({ ok: true, result: { state: "waiting", summary: "Already waiting." } });
     expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ platform: "MAC_OS", first: true, builds: ["10", "20"], rejectionHandled: true, whatsNew: "New", whatsNewFor: "1.1", whatsNewByLanguage: { "en-US": "English" }, phasedRelease: true }));
+    const notes = join(directory, "notes.txt");
+    await writeFile(notes, "1. The recording\n");
+    await cli.run("store", "release", "--bundle-id", "app.example", "--review-notes", notes);
+    expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ reviewNotes: "1. The recording" }));
     await writeFile(join(directory, "20.json"), JSON.stringify({ version: { whatsNew: "Build 20's own" } }));
     await cli.run("store", "release", "--bundle-id", "app.example", "--build-listings", directory);
     const { listingOf } = (release.mock.lastCall as unknown as [{ listingOf: (build: string) => unknown }])[0];
