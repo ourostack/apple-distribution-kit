@@ -66,7 +66,10 @@ for platform in $PLATFORMS; do
   # never answers a second rejection.
   marker="<!-- app-review $platform -->"
   issue="$(jq -c --arg marker "$marker" 'map(select((.body | contains($marker)) and all(.labels[]; .name != "resubmitted"))) | first // empty' <<< "$issues")"
-  if [[ "$ok" == true && "$(field state)" == rejected ]]; then
+  # A first version's resend that stopped half way is no longer rejected to Apple, so its closed issue says to go on.
+  first=""
+  [[ "$ok" == false || "$(field state)" != not-approved-yet || "$(jq -r .state <<< "${issue:-null}")" != CLOSED ]] || first=--first
+  if [[ "$ok" == true && ("$(field state)" == rejected || -n "$first") ]]; then
     if [[ -z "$issue" ]]; then
       open_issue "App Review rejected $platform $(field version)" "$marker
 App Review rejected this version. App Store releases wait until this issue is closed; TestFlight carries on.
@@ -86,7 +89,7 @@ App Review rejected this version. App Store releases wait until this issue is cl
         echo "Only a build that contains $fix is sent. To send the newest build instead, reopen the issue and close it by hand."
       fi
       # Main's listing here: correcting it may be the whole answer to a rejection.
-      answer="$(release "$platform" "${fixed_builds:-0}" --rejection-handled)" || ok=false
+      answer="$(release "$platform" "${fixed_builds:-0}" ${first:+"$first"} --rejection-handled)" || ok=false
     fi
   fi
   if [[ -n "$issue" && "$ok" == true && "$(field state)" != rejected && "$(field state)" != needs-build ]]; then

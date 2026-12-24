@@ -151,7 +151,7 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
   if (open && WAITING.includes(open.state)) {
     if ((await attachedBuild(client, open.id)) === build.id) {
       if (open.releaseType === "MANUAL") await patch(client, "appStoreVersions", open.id, { releaseType: "AFTER_APPROVAL" });
-      return { state: "waiting", version: open.version, build: build.number, summary: `${open.version} (${build.number}) is already waiting for review.` };
+      return { state: "waiting", version: open.version, build: build.number, summary: `${open.version} (${build.number}) is already waiting for review.${input.reviewNotes === undefined ? "" : " Its notes were not changed."}` };
     }
     const settled = await withdraw(client, appId, platform, open.id, sleep);
     if (UNDER_REVIEW.includes(settled.state)) return leftAlone(settled);

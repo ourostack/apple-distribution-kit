@@ -301,6 +301,8 @@ describe("releaseToAppStore", () => {
     const plain = fakeStore(store(true));
     await run(plain);
     expect(plain.writes.join()).not.toContain("appStoreReviewDetails");
+    const waiting = fakeStore({ versions: [live, { id: "V2", version: "1.0.1", state: "WAITING_FOR_REVIEW", build: "B2" }], builds: [newer], contact: true });
+    await expect(run(waiting, { reviewNotes: "Notes" })).resolves.toMatchObject({ state: "waiting", summary: expect.stringContaining("notes were not changed") });
     const missing = fakeStore(store(false));
     await expect(run(missing, { reviewNotes: "Notes" })).rejects.toThrow(/no App Review contact/);
     expect(missing.writes.join()).not.toContain("reviewSubmissions");
