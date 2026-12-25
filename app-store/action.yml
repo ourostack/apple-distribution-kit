@@ -6,7 +6,7 @@ description: >-
 inputs:
   bundle-id: { description: "The app's bundle id", required: true }
   platforms: { description: "IOS, MAC_OS, or both with a space between", default: IOS }
-  listing: { description: "The listing file, read from the commit of the build being sent. For the version its version.versionString names, each language's localizations.<language>.whatsNew becomes that language's What's New, and version.whatsNew fills a language that has none. version.phasedRelease: true releases in phases", default: distribution/app-store.json }
+  listing: { description: "The listing file, read from the commit of the build being sent. For the version its version.versionString names, each language's localizations.<language>.whatsNew becomes that language's What's New, and version.whatsNew fills a language that has none. version.description and ageRating go with every build. version.phasedRelease: true releases in phases", default: distribution/app-store.json }
   build-tags: { description: "How the TestFlight workflow tags a published commit, up to the build number. Only builds tagged on main go public", default: testflight/ }
   key-id: { description: "App Store Connect API key id", required: true }
   issuer-id: { description: "App Store Connect API issuer id", required: true }

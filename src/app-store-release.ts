@@ -35,12 +35,12 @@ export interface AppStoreRelease {
   takenOut?: string[];
 }
 
-/** What a listing file says about a release: its notes, the version they are for, and whether it rolls out in phases. */
-export type ListingWords = Pick<ReleaseInput, "whatsNew" | "whatsNewFor" | "whatsNewByLanguage" | "phasedRelease">;
+/** What a listing file says about a release: its notes, the version they are for, whether it rolls out in phases, and how it describes and rates the app. */
+export type ListingWords = Pick<ReleaseInput, "whatsNew" | "whatsNewFor" | "whatsNewByLanguage" | "phasedRelease" | "description" | "ageRating">;
 
 /**
- * Reads a listing file's `version.versionString`, `version.whatsNew`, `version.phasedRelease` and each language's own
- * `localizations.<language>.whatsNew`. Notes may be one string or a list of lines.
+ * Reads a listing file's `version.versionString`, `version.whatsNew`, `version.phasedRelease`, `version.description`,
+ * `ageRating` and each language's own `localizations.<language>.whatsNew`. Words may be one string or a list of lines.
  */
 export function listingWords(listing: unknown): ListingWords {
   const root = isRecord(listing) ? listing : {};
@@ -52,6 +52,8 @@ export function listingWords(listing: unknown): ListingWords {
     whatsNewByLanguage,
     phasedRelease: version.phasedRelease === true,
     ...(text(version.whatsNew) !== "" ? { whatsNew: text(version.whatsNew) } : {}),
+    ...(text(version.description) !== "" ? { description: text(version.description) } : {}),
+    ...(isRecord(root.ageRating) ? { ageRating: root.ageRating } : {}),
     ...(typeof version.versionString === "string" ? { whatsNewFor: version.versionString } : {})
   };
 }
@@ -93,10 +95,16 @@ export interface ReleaseInput {
   whatsNewByLanguage?: Readonly<Record<string, string>>;
   /** The version the notes were written for: any other gets the plain line. Every version, when left out. */
   whatsNewFor?: string;
+  /**
+   * The description in the app's main language, and Apple's age rating answers by their API names. Notes belong to one
+   * version, but these are true of the app itself, so they go with every build, whatever version the listing names.
+   */
+  description?: string;
+  ageRating?: Readonly<Record<string, unknown>>;
   /** Release in phases over 7 days, as Apple offers for an update. */
   phasedRelease?: boolean;
   /**
-   * The listing as it was in a build's own commit, used in place of the notes and phases above. Without it, a build waiting
+   * The listing as it was in a build's own commit, used in place of the listing's words above. Without it, a build waiting
    * its turn goes out with notes written since, for fixes it doesn't have. Undefined when that commit has no listing.
    */
   listingOf?: (build: string) => ListingWords | undefined;
@@ -118,7 +126,7 @@ export interface ReleaseInput {
 export async function releaseToAppStore(client: AppStoreConnectClient, input: ReleaseInput): Promise<AppStoreRelease> {
   const sleep = input.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const { platform } = input;
-  const appId = await findApp(client, input.bundleId);
+  const { id: appId, language: mainLanguage } = await findApp(client, input.bundleId);
   const versions = await readVersions(client, appId, platform);
   if (!input.first && !versions.some(({ state }) => [...APPROVED_ONCE, ...REJECTED_STATES].includes(state))) {
     return { state: "not-approved-yet", summary: "App Review has not approved a version of this app yet, so nothing was sent. Make the first submission with --first." };
@@ -175,13 +183,18 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
   if (listing.phasedRelease && !(await hasPhasedRelease(client, versionId))) {
     await client.request({ method: "POST", path: "/v1/appStoreVersionPhasedReleases", body: { data: { type: "appStoreVersionPhasedReleases", attributes: { phasedReleaseState: "INACTIVE" }, relationships: { appStoreVersion: ref("appStoreVersions", versionId) } } } });
   }
+  if (listing.ageRating) await rate(client, appId, listing.ageRating);
   // Apple refuses What's New on an app's first version, and requires it in every language after that. A language's
   // own notes for this version win, so a newer build's notes replace an older build's. Without them, what someone
   // wrote on the version stays, so a translation is never replaced by the notes shared between languages.
   const plain: string[] = [];
   const refused: string[] = [];
   const words = list(await client.get(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations`, { limit: "50" }))
-    .map((raw) => ({ id: String(raw.id), language: String(attributes(raw).locale ?? raw.id), written: attributes(raw).whatsNew }));
+    .map((raw) => ({ id: String(raw.id), language: String(attributes(raw).locale ?? raw.id), written: attributes(raw).whatsNew, description: attributes(raw).description }));
+  const main = words.find(({ language }) => language === mainLanguage);
+  if (main && listing.description !== undefined && listing.description !== main.description) {
+    await patch(client, "appStoreVersionLocalizations", main.id, { description: listing.description });
+  }
   if (live) {
     const forThis = listing.whatsNewFor === undefined || listing.whatsNewFor === build.version;
     for (const { id, language, written } of words) {
@@ -215,7 +228,7 @@ export async function releaseToAppStoreFromConfig(input: { configPath: string; b
 
 export async function readNextVersionFromConfig(input: { configPath: string; baseUrl?: string | undefined; bundleId: string; project: string }): Promise<string> {
   const client = createAppStoreConnectClient({ auth: await loadAscAuth(input.configPath), baseUrl: input.baseUrl, retry: { attempts: 4 } });
-  return nextVersion(input.project, await readVersions(client, await findApp(client, input.bundleId)));
+  return nextVersion(input.project, await readVersions(client, (await findApp(client, input.bundleId)).id));
 }
 
 function leftAlone({ version, state }: Version): AppStoreRelease {
@@ -264,10 +277,24 @@ async function itemsForVersion(client: AppStoreConnectClient, id: string, versio
   return mine;
 }
 
-async function findApp(client: AppStoreConnectClient, bundleId: string): Promise<string> {
+/** Sends the age rating answers that differ from Apple's. The live app keeps its own until the new version is approved. */
+async function rate(client: AppStoreConnectClient, appId: string, wanted: Readonly<Record<string, unknown>>): Promise<void> {
+  // The app's platforms share this information, so while one is with App Review the other finds none open for editing.
+  const order = (info: JsonRecord) => { const state = String(attributes(info).state); return EDITABLE.includes(state) ? 0 : state === "READY_FOR_DISTRIBUTION" ? 2 : 1; };
+  const [newest] = list(await client.get(`/v1/apps/${appId}/appInfos`))
+    .filter((info) => attributes(info).state !== "REPLACED_WITH_NEW_INFO").sort((a, b) => order(a) - order(b));
+  if (!newest) throw new Error("App Store Connect returned no app information, so the listing's age rating can't be compared. Nothing was submitted.");
+  const { data } = (await client.get(`/v1/appInfos/${String(newest.id)}/ageRatingDeclaration`)) as { data: JsonRecord };
+  const changed = Object.entries(wanted).filter(([question, answer]) => (attributes(data)[question] ?? null) !== answer);
+  if (changed.length === 0) return;
+  if (order(newest) !== 0) throw new Error(`The listing's age rating has new answers (${changed.map(([question]) => question).join(", ")}), and App Store Connect has no app information open for them. Nothing was submitted; this works once the version with App Review is out.`);
+  await patch(client, "ageRatingDeclarations", String(data.id), Object.fromEntries(changed));
+}
+
+async function findApp(client: AppStoreConnectClient, bundleId: string): Promise<{ id: string; language: unknown }> {
   const app = list(await client.get("/v1/apps", { "filter[bundleId]": bundleId })).find((candidate) => attributes(candidate).bundleId === bundleId);
   if (!app) throw new Error(`No App Store Connect app has bundle ID ${bundleId}`);
-  return String(app.id);
+  return { id: String(app.id), language: attributes(app).primaryLocale };
 }
 
 async function readVersions(client: AppStoreConnectClient, appId: string, platform?: ReviewPlatform): Promise<Version[]> {
