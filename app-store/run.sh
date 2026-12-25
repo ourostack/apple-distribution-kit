@@ -59,13 +59,16 @@ issues="$(gh issue list -R "$GITHUB_REPOSITORY" --label app-review --state all -
 for platform in $PLATFORMS; do
   stuck="App Store release is stuck ($platform)"
   stuck_number="$(jq -r --arg title "$stuck" 'map(select(.title == $title and .state == "OPEN")) | first // empty | .number' <<< "$issues")"
-  ok=true
-  answer="$(release "$platform" "$all_builds" --build-listings "$own_listings")" || ok=false
-
   # The rejection this platform still has to answer. Once its answer is sent, the issue is labelled resubmitted, so it
   # never answers a second rejection.
   marker="<!-- app-review $platform -->"
   issue="$(jq -c --arg marker "$marker" 'map(select((.body | contains($marker)) and all(.labels[]; .name != "resubmitted"))) | first // empty' <<< "$issues")"
+  # Words corrected on main may be the answer, so a resend that stopped half way must not go on with the build's own.
+  own=(--build-listings "$own_listings")
+  [[ "$(jq -r .state <<< "${issue:-null}")" != CLOSED ]] || own=()
+  ok=true
+  answer="$(release "$platform" "$all_builds" ${own[@]+"${own[@]}"})" || ok=false
+
   # A first version's resend that stopped half way is no longer rejected to Apple, so its closed issue says to go on.
   first=""
   [[ "$ok" == false || "$(field state)" != not-approved-yet || "$(jq -r .state <<< "${issue:-null}")" != CLOSED ]] || first=--first
@@ -75,7 +78,7 @@ for platform in $PLATFORMS; do
 App Review rejected this version. App Store releases wait until this issue is closed; TestFlight carries on.
 
 1. Read the reason in App Store Connect, under App Review. Apple's API doesn't give it: [how to read it](https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#reading-app-reviews-reason).
-2. Fix it, in the app or in its listing, or reply to Apple there if that is all it needs.
+2. Fix it, in the app or in its listing file, or reply to Apple there if that is all it needs. Correct the description and the age rating in the listing file: what it has replaces App Store Connect's.
 3. Close this issue, in one of two ways:
    - Put \"Fixes #\" and this issue's number in the pull request with the fix. The first TestFlight build that contains it is sent.
    - Close it by hand, and the newest build is sent within the hour. Do this when the fix is already on TestFlight, or needs no new build."

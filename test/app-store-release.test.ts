@@ -18,6 +18,11 @@ interface Store {
   words?: string | null;
   /** What's New by language, for an app in more than one. */
   languages?: Record<string, string | null>;
+  /** The description the version starts with, in every language. */
+  description?: string;
+  /** Apple's age rating answers, on app information in this state beside the live one. */
+  rating?: Row;
+  ratingState?: string;
   /** Whether the version already releases in phases, or the error reading that gives. 404 when left out, as Apple answers. */
   phased?: boolean | Error;
   /** Whether the version has App Review contact details, which hold its notes. */
@@ -32,7 +37,11 @@ function fakeStore(store: Store) {
   const bodies: Row[] = [];
   let pendingReads = -1;
   const get: AppStoreConnectClient["get"] = async (path, query = {}) => {
-    if (path === "/v1/apps") return { data: [{ id: "APP", attributes: { bundleId: "app.example" } }] };
+    if (path === "/v1/apps") return { data: [{ id: "APP", attributes: { bundleId: "app.example", primaryLocale: "en-US" } }] };
+    if (path === "/v1/apps/APP/appInfos") {
+      return { data: store.rating ? [{ id: "GONE", attributes: { state: "REPLACED_WITH_NEW_INFO" } }, { id: "LIVE", attributes: { state: "READY_FOR_DISTRIBUTION" } }, { id: "OPEN", attributes: { state: store.ratingState ?? "PREPARE_FOR_SUBMISSION" } }] : [] };
+    }
+    if (path === "/v1/appInfos/OPEN/ageRatingDeclaration") return { data: { id: "RATING", attributes: store.rating } };
     if (path === "/v1/apps/APP/appStoreVersions") {
       if (pendingReads === 0) for (const version of store.versions) if (version.state.startsWith("WAITING")) version.state = store.cancel!.state;
       if (pendingReads >= 0) pendingReads -= 1;
@@ -58,7 +67,7 @@ function fakeStore(store: Store) {
     }
     if (path.endsWith("/appStoreReviewDetail")) return { data: store.contact ? { id: "D1" } : null };
     if (path.endsWith("/appStoreVersionLocalizations")) {
-      if (store.languages) return { data: Object.entries(store.languages).map(([locale, whatsNew]) => ({ id: `L-${locale}`, attributes: { locale, whatsNew } })) };
+      if (store.languages) return { data: Object.entries(store.languages).map(([locale, whatsNew]) => ({ id: `L-${locale}`, attributes: { locale, whatsNew, description: store.description } })) };
       return { data: [{ id: "L1", ...(store.words === undefined ? {} : { attributes: { locale: "en-US", whatsNew: store.words } }) }] };
     }
     if (path.endsWith("/appScreenshotSets")) return store.pictures ?? { data: [] };
@@ -121,6 +130,45 @@ describe("releaseToAppStore", () => {
     const without = fakeStore(store());
     await run(without, { ...given, listingOf: () => undefined });
     expect(without.bodies[2]).toMatchObject({ attributes: { whatsNew: given.whatsNew } });
+  });
+
+  it("sends the build's own description and age rating, whatever version the listing's notes are for", async () => {
+    const listing = listingWords({
+      version: { versionString: "1.0", whatsNew: "Old notes", description: ["Your log, your business.", "", "Backed up."] },
+      ageRating: { messagingAndChat: true, gambling: false, kidsAgeBand: null }
+    });
+    const store = (description: string, messagingAndChat: boolean): Store => ({
+      versions: [live], builds: [newer], languages: { "de-DE": null, "en-US": null }, description, rating: { messagingAndChat, gambling: false }
+    });
+    const behind = fakeStore(store("Your log stays on this phone.", false));
+    await expect(run(behind, { whatsNew: "Main's", description: "Main's", listingOf: () => listing })).resolves.toMatchObject({ state: "submitted" });
+    const sent = (path: string) => behind.bodies.filter((_, index) => behind.writes[index] === `PATCH ${path}`).map(({ attributes }) => attributes);
+    expect(sent("/v1/ageRatingDeclarations/RATING")).toEqual([{ messagingAndChat: true }]);
+    expect(sent("/v1/appStoreVersionLocalizations/L-en-US")).toEqual([{ description: "Your log, your business.\n\nBacked up." }, { whatsNew: DEFAULT_WHATS_NEW }]);
+    expect(sent("/v1/appStoreVersionLocalizations/L-de-DE")).toEqual([{ whatsNew: DEFAULT_WHATS_NEW }]);
+    const submitted = behind.writes.indexOf("POST /v1/reviewSubmissions");
+    expect(behind.writes.lastIndexOf("PATCH /v1/ageRatingDeclarations/RATING")).toBeLessThan(submitted);
+    expect(behind.writes.lastIndexOf("PATCH /v1/appStoreVersionLocalizations/L-en-US")).toBeLessThan(submitted);
+    const same = fakeStore(store(listing.description!, true));
+    await run(same, listing);
+    expect(same.writes.join()).not.toContain("ageRating");
+    expect(same.bodies.filter(({ attributes }) => (attributes as Row | undefined)?.description)).toEqual([]);
+  });
+
+  it("sends the description of an app's first version, which has no What's New", async () => {
+    const fake = fakeStore({ versions: [{ id: "V1", version: "1.0.1", state: "PREPARE_FOR_SUBMISSION" }], builds: [newer], languages: { "en-US": null } });
+    await run(fake, { first: true, description: "The first one" });
+    expect(fake.bodies.map(({ attributes }) => attributes)).toContainEqual({ description: "The first one" });
+  });
+
+  it("releases one platform while the other is with App Review, unless the age rating has to change", async () => {
+    const store = (): Store => ({ versions: [live], builds: [newer], rating: { gambling: false }, ratingState: "WAITING_FOR_REVIEW" });
+    await expect(run(fakeStore(store()), { ageRating: { gambling: false } })).resolves.toMatchObject({ state: "submitted" });
+    const changed = fakeStore(store());
+    await expect(run(changed, { ageRating: { gambling: true } })).rejects.toThrow(/new answers \(gambling\)/);
+    const none = fakeStore({ versions: [live], builds: [newer] });
+    await expect(run(none, { ageRating: { gambling: false } })).rejects.toThrow(/returned no app information/);
+    expect([...changed.writes, ...none.writes].join()).not.toContain("reviewSubmissions");
   });
 
   it("keeps What's New someone already wrote, and fills in a language that has none with the text it is given", async () => {

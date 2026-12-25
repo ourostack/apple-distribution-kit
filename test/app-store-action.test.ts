@@ -49,12 +49,15 @@ describe("the App Store action", { timeout: 60_000 }, () => {
   });
 
   it("gives the kit each build's own listing, and only today's once a rejection is answered", async () => {
-    const { asked } = await runAction({ answers: [rejected, submitted], issues: [rejection("CLOSED")], ownListings: true });
-    const [first, answered] = asked.split("\n").filter((line) => line.startsWith("kit store"));
-    expect(first).toMatch(/--listing \S+ --build-listings \S+ --json/);
-    expect(answered).toContain("--listing ");
-    expect(answered).not.toContain("--build-listings");
+    const { asked } = await runAction({ answers: [submitted], ownListings: true });
+    expect(asked).toMatch(/--listing \S+ --build-listings \S+ --json/);
     expect(asked).toContain("own listings: 20.json");
+    // The second is a resend that stopped half way: Apple no longer calls the version rejected.
+    for (const answers of [[rejected, submitted], [submitted]]) {
+      const answered = await runAction({ answers, issues: [rejection("CLOSED")], ownListings: true });
+      expect(answered.asked).toContain("--listing ");
+      expect(answered.asked).not.toContain("--build-listings");
+    }
   });
 
   it("warns when What's New is the plain line, and sends without a listing when the app has none", async () => {
