@@ -36,6 +36,8 @@ export interface AppStoreRelease {
   plainWhatsNew?: string[];
   /** The characters App Store Connect refused in What's New, which was sent without them. */
   takenOut?: string[];
+  /** Why internal testers could not be given the build. The release went on without them. */
+  notGivenToTesters?: string;
 }
 
 /** What a listing file says about a release: its notes, the version they are for, whether it rolls out in phases, and how it describes and rates the app. */
@@ -129,6 +131,13 @@ export interface ReleaseInput {
 }
 
 export async function releaseToAppStore(client: AppStoreConnectClient, input: ReleaseInput): Promise<AppStoreRelease> {
+  // First, so people can try a build while an earlier version is with Apple. A problem here never holds up the public.
+  const problem = await giveToTesters(client, input).then(() => undefined, (error: Error) => error.message);
+  const release = await send(client, input);
+  return problem === undefined ? release : { ...release, notGivenToTesters: problem, summary: `${release.summary} Internal testers could not be given the newest build: ${problem}` };
+}
+
+async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise<AppStoreRelease> {
   const sleep = input.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const { platform } = input;
   const { id: appId, language: mainLanguage } = await findApp(client, input.bundleId);
@@ -136,11 +145,6 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
   if (!input.first && !versions.some(({ state }) => [...APPROVED_ONCE, ...REJECTED_STATES].includes(state))) {
     return { state: "not-approved-yet", summary: "App Review has not approved a version of this app yet, so nothing was sent. Make the first submission with --first." };
   }
-
-  const processed = await readBuilds(client, appId, platform);
-  const build = processed.find(({ number }) => input.builds?.includes(number) ?? true);
-  // While an earlier version is with Apple, so people can try this one before its turn.
-  if (build) await giveToTesters(client, appId, build.id);
 
   const approved = versions.find(({ state }) => state === "PENDING_DEVELOPER_RELEASE");
   if (approved) {
@@ -160,6 +164,8 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
     return { state: "rejected", version: rejected.version, summary: `App Review rejected ${rejected.version} (${rejected.state}). Read the reason and fix it, then pass --rejection-handled, with --builds for the builds that have the fix.` };
   }
 
+  const processed = await readBuilds(client, appId, platform);
+  const build = mayGoPublic(processed, input);
   if (!build) {
     if (rejected) return { state: "rejected", version: rejected.version, summary: `The rejection of ${rejected.version} is answered, and no processed TestFlight build has the fix yet. The first one that does is sent.` };
     return processed.length > 0
@@ -254,11 +260,17 @@ function leftAlone({ version, state }: Version): AppStoreRelease {
   return { state: "under-review", version, summary: `${version} is ${state}, so it was left alone. The next run after it goes live sends the newest build.` };
 }
 
+/** The newest build that may go public. */
+const mayGoPublic = (builds: readonly Build[], input: ReleaseInput) => builds.find(({ number }) => input.builds?.includes(number) ?? true);
+
 /**
  * Puts a build that no internal tester has into the app's internal TestFlight groups, without a notification. An iPhone
  * upload does this itself with testflight publish; a Mac upload stops once Apple has the build, so nobody could try it.
  */
-async function giveToTesters(client: AppStoreConnectClient, appId: string, buildId: string): Promise<void> {
+async function giveToTesters(client: AppStoreConnectClient, input: ReleaseInput): Promise<void> {
+  const { id: appId } = await findApp(client, input.bundleId);
+  const buildId = mayGoPublic(await readBuilds(client, appId, input.platform), input)?.id;
+  if (buildId === undefined) return;
   const internal = async (query: Record<string, string>) =>
     list(await client.get("/v1/betaGroups", { ...query, limit: "200" })).filter((group) => attributes(group).isInternalGroup === true);
   const groups = await internal({ "filter[app]": appId });

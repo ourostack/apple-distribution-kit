@@ -68,6 +68,7 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     expect(asked).not.toContain("--listing");
     expect((await runAction({ answers: [submitted] })).output).not.toContain("::warning::");
     expect((await runAction({ answers: [{ result: { ...submitted.result, takenOut: ["💪"] } }] })).output).toContain("::warning::");
+    expect((await runAction({ answers: [{ result: { ...submitted.result, notGivenToTesters: "refused" } }] })).output).toContain("::warning::");
   });
 
   it("sends no build when none is tagged, and stops without the history or the issues", async () => {

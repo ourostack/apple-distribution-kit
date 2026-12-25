@@ -147,6 +147,20 @@ describe("releaseToAppStore", () => {
     }
   });
 
+  it("sends a build, and releases an approved one, when its testers can't be given it", async () => {
+    const groups = { TEAM: { internal: true } };
+    const refusing = (store: Store) => {
+      const fake = fakeStore(store);
+      const { request } = fake.client;
+      fake.client.request = async (sent) => { if (sent.path.startsWith("/v1/buildBetaDetails")) throw refused(409); return request(sent); };
+      return fake;
+    };
+    await expect(run(refusing({ versions: [live], builds: [older, newer], groups }))).resolves.toMatchObject({ state: "submitted", notGivenToTesters: "refused 409", summary: expect.stringMatching(/waiting for review.*testers could not be given/) });
+    const approved = refusing({ versions: [live, { id: "V2", version: "1.0.1", state: "PENDING_DEVELOPER_RELEASE" }], builds: [newer], groups });
+    await expect(run(approved)).resolves.toMatchObject({ state: "under-review", notGivenToTesters: "refused 409" });
+    expect(approved.writes).toEqual(["POST /v1/appStoreVersionReleaseRequests"]);
+  });
+
   it("keeps back an update that collects data Apple's answers don't cover, and only an update", async () => {
     const manifest = "<dict><key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeGameplayContent</string><key>NSPrivacyCollectedDataTypeLinked</key><true/></dict>";
     const page = (types: string[]) => async () => new Response(`<script id="serialized-server-data">${JSON.stringify({ identifier: "DATA_LINKED_TO_YOU", dataTypes: types })}</script>`);
