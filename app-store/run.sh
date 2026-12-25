@@ -81,11 +81,14 @@ for platform in $PLATFORMS; do
   [[ "$ok" == false || "$(field state)" != not-approved-yet || "$(jq -r .state <<< "${issue:-null}")" != CLOSED ]] || first=--first
   if [[ "$ok" == true && ("$(field state)" == rejected || -n "$first") ]]; then
     if [[ -z "$issue" ]]; then
+      privacy="$(jq -r '.result.privacyToCheck // empty | "
+
+   Then check the privacy answers yourself. Until a first version is live, the kit cannot compare them with what the app collects, so closing this issue sends a build even if they fall short. In App Store Connect, under App Privacy, publish answers that cover everything in the .xcprivacy files of the build that will be sent." + if length > 0 then " The newest build now declares: \(join(", "))." else "" end' <<< "$answer")"
       open_issue "App Review rejected $platform $(field version)" "$marker
 App Review rejected this version. App Store releases wait until this issue is closed; TestFlight carries on.
 
 1. Read the reason in App Store Connect, under App Review. Apple's API doesn't give it: [how to read it](https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#reading-app-reviews-reason).
-2. Fix it, in the app or in its listing file, or reply to Apple there if that is all it needs. Correct the description and the age rating in the listing file: what it has replaces App Store Connect's.
+2. Fix it, in the app or in its listing file, or reply to Apple there if that is all it needs. Correct the description and the age rating in the listing file: what it has replaces App Store Connect's.$privacy
 3. Close this issue, in one of two ways:
    - Put \"Fixes #\" and this issue's number in the pull request with the fix. The first TestFlight build that contains it is sent.
    - Close it by hand, and the newest build is sent within the hour. Do this when the fix is already on TestFlight, or needs no new build."

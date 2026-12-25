@@ -82,6 +82,13 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     expect((await runAction({ answers: [rejected], issues: [rejection("OPEN")] })).asked).not.toMatch(/issue create|--rejection-handled/);
   });
 
+  it("has a first version's rejection say to check the privacy answers, which nothing compares yet", async () => {
+    const body = async (privacyToCheck?: string[]) => (await runAction({ answers: [{ result: { ...rejected.result, privacyToCheck } }] })).asked;
+    expect(await body(["Name (linked to the person)", "Photos or Videos (linked to the person)"])).toMatch(/Connect's\.\n\n {3}Then check the privacy answers yourself\..*now declares: Name \(linked to the person\), Photos or Videos \(linked to the person\)\.\n3\. Close/);
+    expect(await body([])).toMatch(/Then check the privacy answers yourself\..*will be sent\.\n3\. Close/);
+    expect(await body()).not.toContain("privacy answers");
+  });
+
   it("sends the newest build when the issue is closed by hand", async () => {
     const { asked } = await runAction({ answers: [rejected, submitted], issues: [rejection("CLOSED")] });
     expect(asked).toMatch(/--builds 9,20 [\s\S]*--rejection-handled --json/);

@@ -18,6 +18,12 @@ function declared(manifests: string): Collected[] {
   });
 }
 
+const inWords = ({ type, linked }: Collected) =>
+  `${type.replace(/([a-z])([A-Z])/g, "$1 $2").replace("Photosor", "Photos or").replace(" Or ", " or ")} (${linked ? "linked to the person" : "not linked to the person"})`;
+
+/** The data types `manifests` declares, in words. */
+export const declaredInWords = (manifests: string): string[] => [...new Set(declared(manifests).map(inWords))];
+
 /** Apple's answers on an App Store page: each kind of use, such as DATA_LINKED_TO_YOU, and the types under it. */
 function answers(page: string): Map<string, Set<string>> {
   const found = new Map<string, Set<string>>();
@@ -46,11 +52,11 @@ export async function missingPrivacyAnswers(appId: string, manifests: string, fe
   const published = response.ok ? answers(await response.text()) : new Map<string, Set<string>>();
   if (published.size === 0) throw new Error(`Apple's App Privacy answers could not be read from ${url} (HTTP ${response.status}), so they can't be compared with what this build collects. Nothing was sent.`);
   const covers = (kind: string, type: string) => published.get(kind)?.has(plain(type)) ?? false;
-  return [...new Set(collected.flatMap(({ type, linked, tracking }) => {
-    const name = type.replace(/([a-z])([A-Z])/g, "$1 $2").replace("Photosor", "Photos or").replace(" Or ", " or ");
+  return [...new Set(collected.flatMap((data) => {
+    const { type, linked, tracking } = data;
     return [
-      ...((linked ? covers("DATA_LINKED_TO_YOU", type) : [...published.keys()].some((kind) => covers(kind, type))) ? [] : [`${name} (${linked ? "linked to the person" : "not linked to the person"})`]),
-      ...(tracking && !covers("DATA_USED_TO_TRACK_YOU", type) ? [`${name} (used to track)`] : [])
+      ...((linked ? covers("DATA_LINKED_TO_YOU", type) : [...published.keys()].some((kind) => covers(kind, type))) ? [] : [inWords(data)]),
+      ...(tracking && !covers("DATA_USED_TO_TRACK_YOU", type) ? [inWords(data).replace(/\(.*/, "(used to track)")] : [])
     ];
   }))];
 }
