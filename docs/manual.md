@@ -116,9 +116,23 @@ export signs without them and says nothing.
 
 An iPhone upload needs [Ouro Feel](https://github.com/ourostack/ouro-ui-apple/blob/main/docs/ouro-feel/README.md)
 to have passed on the exact commit in the checkout. Run the upload from the app's checkout, with `gh` able to read the
-repository's checks (`GH_TOKEN`, and `checks: read` in Actions). On the commit you ship, call `feel-phones.yml` with the
-iPhone Duo in its `phones` and make the upload wait for it. A run on the pull request doesn't count: merging makes a new
-commit. The upload stops with `feel_not_run`, sending nothing, when the Duo's job is missing or any phone's job failed.
+repository's checks and runs (`GH_TOKEN`, with `checks: read` and `actions: read` in Actions). The simplest way is a job
+in the workflow that uploads, which the upload `needs`:
+
+```yaml
+feel:
+  needs: pick
+  uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+  with:
+    app-ref: ${{ needs.pick.outputs.sha }}
+    phones: '["iPhone Duo"]'
+    runner: xcode-27
+    # name, project, scheme and only-testing as in the app's own Feel workflow
+```
+
+Given `app-ref`, each job's name ends in the commit it tested, so a run for another commit never counts, and neither
+does the pull request's: merging makes a new commit. The upload stops with `feel_not_run`, sending nothing, when the
+Duo's job is missing or any phone's job failed.
 
 The upload passes altool `--wait`, so it returns only once App Store Connect has
 processed the build, which can take an hour. A caller that polls processing
