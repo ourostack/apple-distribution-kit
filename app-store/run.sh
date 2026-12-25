@@ -111,7 +111,7 @@ App Review rejected this version. App Store releases wait until this issue is cl
   if [[ "$ok" == true && "$(field state)" != needs-build ]]; then
     # Notes that reach nobody are a mistake someone wants to hear about, so say it where the run's page shows it.
     echo "$platform: $(field summary)" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-    [[ -z "$(field 'plainWhatsNew[0]')$(field 'takenOut[0]')" ]] || echo "::warning::$platform: $(field summary)"
+    [[ -z "$(field 'plainWhatsNew[0]')$(field 'takenOut[0]')$(field notGivenToTesters)" ]] || echo "::warning::$platform: $(field summary)"
     [[ -z "$stuck_number" ]] || gh issue close "$stuck_number" -R "$GITHUB_REPOSITORY" --comment "It works again: $(field summary)"
     continue
   fi
