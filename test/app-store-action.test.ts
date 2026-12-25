@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 const script = fileURLToPath(new URL("../app-store/run.sh", import.meta.url));
 
 /** Runs the action's script with a made-up kit and gh, and returns what it asked of them. */
-async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; fixedTags?: string; closedBy?: string; issuesFail?: boolean; noListing?: boolean; ownListings?: boolean }) {
+async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; fixedTags?: string; closedBy?: string; issuesFail?: boolean; shallow?: boolean; noListing?: boolean; ownListings?: boolean }) {
   const directory = await mkdtemp(join(tmpdir(), "adk-action-"));
   const calls = join(directory, "calls");
   await writeFile(calls, "");
@@ -19,9 +19,9 @@ async function runAction(input: { answers: { result?: object; error?: object }[]
     await writeFile(join(directory, name), `#!/usr/bin/env bash\nprintf '%s\\n' "${name} $*" >> "${calls}"\n${body}\n`);
     await chmod(join(directory, name), 0o755);
   };
-  await tool("kit", `own=$(sed -n 's/.*--build-listings \\([^ ]*\\).*/\\1/p' <<< "$*"); [[ -z "$own" ]] || echo "own listings: $(ls "$own")" >> "${calls}"; n=$(grep -c '^kit store' "${calls}"); f="${directory}/answer-$((n - 1))"; cat "$f"; ! grep -q '"error"' "$f"`);
+  await tool("kit", `own=$(sed -n 's/.*--build-listings \\([^ ]*\\).*/\\1/p' <<< "$*"); [[ -z "$own" ]] || echo "own listings: $(ls "$own")" >> "${calls}"; m=$(sed -n 's/.*--privacy-manifests \\([^ ]*\\).*/\\1/p' <<< "$*"); echo "collects: $(cat "$m"/*)" >> "${calls}"; n=$(grep -c '^kit store' "${calls}"); f="${directory}/answer-$((n - 1))"; cat "$f"; ! grep -q '"error"' "$f"`);
   await tool("gh", `case "$1 $2" in "issue list") ${input.issuesFail ? "exit 1" : `cat "${directory}/issues"`} ;; "api graphql") echo "${input.closedBy ?? ""}" ;; esac`);
-  await tool("git", `case "$*" in show*) ${input.ownListings ? `case "$2" in testflight/20:*) echo '{"version":{}}' ;; *) exit 128 ;; esac` : "exit 128"} ;; *cat-file*unknown*) exit 1 ;; *cat-file*) ;; *--contains*) printf '%b' "${input.fixedTags ?? ""}" ;; *) printf '%b' "${input.tags ?? "testflight/9\\ntestflight/20\\ntestflight/old-3\\n"}" ;; esac`);
+  await tool("git", `case "$*" in rev-parse*) echo ${input.shallow ?? false} ;; *ls-tree*testflight/20) printf 'App/PrivacyInfo.xcprivacy\\nREADME.md\\n' ;; *ls-tree*) ;; "show testflight/20:App/PrivacyInfo.xcprivacy") echo "<dict/>" ;; show*) ${input.ownListings ? `case "$2" in testflight/20:*) echo '{"version":{}}' ;; *) exit 128 ;; esac` : "exit 128"} ;; *cat-file*unknown*) exit 1 ;; *cat-file*) ;; *--contains*) printf '%b' "${input.fixedTags ?? ""}" ;; *) printf '%b' "${input.tags ?? "testflight/9\\ntestflight/20\\ntestflight/old-3\\n"}" ;; esac`);
   const env = {
     PATH: `${directory}:${process.env.PATH}`, KIT: join(directory, "kit"), BUNDLE_ID: "app.example", PLATFORMS: "IOS", LISTING: join(directory, "listing.json"),
     BUILD_TAGS: "testflight/", MAIN: "origin/main", GITHUB_REPOSITORY: "example/app", ASC_KEY_ID: "K", ASC_ISSUER_ID: "I", ASC_KEY_BASE64: "a2V5"
@@ -44,14 +44,15 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     expect(output).toContain("IOS: 1.1 (20) is waiting for review.");
     expect(asked).toContain("git tag --merged origin/main --list testflight/*");
     expect(asked).toContain("--builds 9,20 ");
-    expect(asked).toMatch(/--listing \S+\/listing\.json --build-listings \S+ --json/);
+    expect(asked).toMatch(/--listing \S+\/listing\.json --privacy-manifests \S+ --build-listings \S+ --json/);
     expect(asked).not.toContain("issue create");
   });
 
   it("gives the kit each build's own listing, and only today's once a rejection is answered", async () => {
     const { asked } = await runAction({ answers: [submitted], ownListings: true });
-    expect(asked).toMatch(/--listing \S+ --build-listings \S+ --json/);
+    expect(asked).toMatch(/--listing \S+ --privacy-manifests \S+ --build-listings \S+ --json/);
     expect(asked).toContain("own listings: 20.json");
+    expect(asked).toContain("collects: <dict/>");
     // The second is a resend that stopped half way: Apple no longer calls the version rejected.
     for (const answers of [[rejected, submitted], [submitted]]) {
       const answered = await runAction({ answers, issues: [rejection("CLOSED")], ownListings: true });
@@ -69,8 +70,9 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     expect((await runAction({ answers: [{ result: { ...submitted.result, takenOut: ["💪"] } }] })).output).toContain("::warning::");
   });
 
-  it("stops with the reason when no build is tagged, or when it can't read the issues", async () => {
-    await expect(runAction({ answers: [submitted], tags: "" })).rejects.toThrow(/No testflight\/<build number> tag on origin\/main/);
+  it("sends no build when none is tagged, and stops without the history or the issues", async () => {
+    await expect(runAction({ answers: [submitted], shallow: true })).rejects.toThrow(/fetch-depth: 0/);
+    expect((await runAction({ answers: [submitted], tags: "" })).asked).toContain("--builds 0 ");
     await expect(runAction({ answers: [submitted], issuesFail: true })).rejects.toThrow();
   });
 
@@ -100,6 +102,10 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     const { asked } = await runAction({ answers: [unfinished, submitted], issues: [rejection("CLOSED")] });
     expect(asked).toMatch(/--builds 9,20 [\s\S]*--first --rejection-handled --json/);
     expect(asked).toContain("--add-label resubmitted");
+    // Nothing went out, so the issue still answers for the build that will.
+    const held = await runAction({ answers: [unfinished, { result: { state: "held", summary: "Nothing was sent." } }], issues: [rejection("CLOSED")], closedBy: "abc123" });
+    expect(held.asked).toMatch(/--builds 0 [\s\S]*--first --rejection-handled/);
+    expect(held.asked).not.toContain("--add-label");
     const quiet = await runAction({ answers: [unfinished], issues: [rejection("CLOSED", "resubmitted")] });
     expect(quiet.asked).not.toMatch(/--first|issue (create|edit)/);
   });
@@ -117,7 +123,9 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     const failed = { error: { message: "A screenshot is missing" } };
     expect((await runAction({ answers: [failed] })).asked).toMatch(/issue create[\s\S]*> A screenshot is missing/);
     expect((await runAction({ answers: [{ result: { state: "needs-build", summary: "Build again." } }] })).asked).toMatch(/issue create[\s\S]*> Build again\./);
-    expect((await runAction({ answers: [failed], issues: [stuck] })).asked).not.toContain("issue create");
+    const still = (await runAction({ answers: [failed], issues: [stuck] })).asked;
+    expect(still).not.toContain("issue create");
+    expect(still).toMatch(/issue edit 9 [\s\S]*> A screenshot is missing/);
     expect((await runAction({ answers: [submitted], issues: [stuck] })).asked).toContain("issue close 9");
   });
 });

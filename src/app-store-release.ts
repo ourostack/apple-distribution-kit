@@ -1,5 +1,6 @@
 import { AppStoreConnectError, createAppStoreConnectClient, loadAscAuth, type AppStoreConnectClient } from "./asc.js";
 import { DEFAULT_WHATS_NEW, sendWhatsNew, takenOutLine } from "./whats-new.js";
+import { missingPrivacyAnswers } from "./privacy.js";
 import { repeatedOnAppStore } from "./screenshots.js";
 import { LIVE_STATES, REJECTED_STATES, RELEASING_STATES, type ReviewPlatform } from "./review.js";
 
@@ -20,6 +21,8 @@ export type AppStoreReleaseState =
   | "submitted" | "under-review" | "up-to-date"
   /** The newest build carries a version number that is already live, so Apple can't take it: build again. */
   | "needs-build"
+  /** TestFlight has builds, and none that may go public is newer than the App Store's. */
+  | "held"
   | "rejected"
   /** Nothing has been approved or rejected yet: the first submission is the app team's to make, with `first`. */
   | "not-approved-yet";
@@ -108,6 +111,8 @@ export interface ReleaseInput {
    * its turn goes out with notes written since, for fixes it doesn't have. Undefined when that commit has no listing.
    */
   listingOf?: (build: string) => ListingWords | undefined;
+  /** The privacy manifests in a build's own commit. An update that declares data Apple's answers don't cover is kept back. */
+  privacyManifestsOf?: (build: string) => string | undefined;
   /** The build numbers that may go public. Every processed build, when left out. */
   builds?: readonly string[];
   /** Submit an app that has never been approved. */
@@ -119,8 +124,8 @@ export interface ReleaseInput {
   /** Replaces the notes App Review reads. Left out, they stay: Apple copies them to each new version. */
   reviewNotes?: string;
   sleep?: (ms: number) => Promise<void>;
-  /** Reads a screenshot from Apple's picture service. */
-  fetchPicture?: typeof fetch;
+  /** Reads a screenshot from Apple's picture service, and the app's page on the App Store. */
+  fetchPublic?: typeof fetch;
 }
 
 export async function releaseToAppStore(client: AppStoreConnectClient, input: ReleaseInput): Promise<AppStoreRelease> {
@@ -154,14 +159,25 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
   const build = processed.find(({ number }) => input.builds?.includes(number) ?? true);
   if (!build) {
     if (rejected) return { state: "rejected", version: rejected.version, summary: `The rejection of ${rejected.version} is answered, and no processed TestFlight build has the fix yet. The first one that does is sent.` };
-    if (processed.length > 0) throw new Error(`TestFlight has processed builds (newest ${processed[0]!.number}), but none of them is in --builds, so none may go public. Check how published builds are tagged.`);
-    return { state: "up-to-date", summary: "There is no processed TestFlight build to send." };
+    return processed.length > 0
+      ? { state: "held", summary: `Nothing was sent: TestFlight's newest build is ${processed[0]!.version} (${processed[0]!.number}), and no processed build is marked to go public.` }
+      : { state: "up-to-date", summary: "There is no processed TestFlight build to send." };
   }
   const live = versions.filter(({ state }) => APPROVED_ONCE.includes(state)).sort((a, b) => compareVersions(a.version, b.version)).at(-1);
+  const liveBuild = live && (await attachedBuild(client, live.id));
+  // A fix sent from a branch can be live and newer than every build that may go public, whose version may still be higher.
+  const newer = processed.slice(0, processed.indexOf(build)).find(({ id }) => id === liveBuild);
+  if (newer) return { state: "held", version: newer.version, build: newer.number, summary: `${newer.version} (${newer.number}) is on the App Store, and no newer build is marked to go public.` };
   if (live && compareVersions(build.version, live.version) <= 0) {
-    return (await attachedBuild(client, live.id)) === build.id
+    return liveBuild === build.id
       ? { state: "up-to-date", version: live.version, build: build.number, summary: `The newest build, ${live.version} (${build.number}), is already on the App Store.` }
       : { state: "needs-build", version: build.version, build: build.number, summary: `Build ${build.number} is ${build.version}, and ${live.version} is already approved, so Apple won't take it. Build again with the number from store next-version.` };
+  }
+
+  const manifests = input.privacyManifestsOf?.(build.number);
+  if (live && manifests) {
+    const missing = await missingPrivacyAnswers(appId, manifests, input.fetchPublic);
+    if (missing.length > 0) throw new Error(`${build.version} (${build.number}) was kept back, because it collects data that the app's App Privacy answers don't cover: ${missing.join(", ")}. Add them in App Store Connect, under App Privacy, and publish; the build goes out after that. Apple takes new answers at any time, without a new build.`);
   }
 
   if (withApple) {
@@ -205,7 +221,7 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
     }
   }
   // Apple locks a version's pictures once it is sent, so this is the last moment to change them.
-  const repeats = (await Promise.all(words.map((localization) => repeatedOnAppStore(client, localization, input.fetchPicture)))).flat();
+  const repeats = (await Promise.all(words.map((localization) => repeatedOnAppStore(client, localization, input.fetchPublic)))).flat();
   if (repeats.length > 0) {
     throw new Error(`${build.version} (${build.number}) is ready but was not sent, because its listing shows the same picture twice: ${repeats.join("; ")}. Replace or remove one of each pair; then this works again.`);
   }
@@ -306,7 +322,7 @@ async function readVersions(client: AppStoreConnectClient, appId: string, platfo
 async function readBuilds(client: AppStoreConnectClient, appId: string, platform: ReviewPlatform): Promise<Build[]> {
   const body = await client.get("/v1/builds", {
     "filter[app]": appId, "filter[preReleaseVersion.platform]": platform, "filter[processingState]": "VALID", "filter[expired]": "false",
-    "filter[buildAudienceType]": "APP_STORE_ELIGIBLE", include: "preReleaseVersion", sort: "-uploadedDate", limit: "20"
+    "filter[buildAudienceType]": "APP_STORE_ELIGIBLE", include: "preReleaseVersion", sort: "-uploadedDate", limit: "200"
   });
   const trains = new Map(list(body, "included").map((raw) => [String(raw.id), String(attributes(raw).version)]));
   return list(body).map((raw) => ({

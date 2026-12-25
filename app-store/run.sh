@@ -21,23 +21,30 @@ tagged() {
     if [[ "${tag#"$BUILD_TAGS"}" =~ ^[0-9.]+$ ]]; then echo "${tag#"$BUILD_TAGS"}"; fi
   done | paste -sd, -
 }
+# A checkout without the history has none of the tags, which would look like an app with no build fit for the public.
+[[ "$(git rev-parse --is-shallow-repository)" == false ]] || { echo "::error::Check out with fetch-depth: 0. The tags that say which builds may go public are in the history."; exit 1; }
 all_builds="$(tagged)"
-[[ -n "$all_builds" ]] || { echo "::error::No $BUILD_TAGS<build number> tag on $MAIN. Check out with fetch-depth: 0, and have the TestFlight workflow tag each commit it publishes."; exit 1; }
 listing_file=""
 [[ ! -f "$LISTING" ]] || listing_file="$LISTING"
 # The listing as each build's own commit has it: main's may already describe fixes that only the next build has. A listing
 # made by the workflow is in no commit, so it is used as it is.
 own_listings="$dir/listings"
-mkdir "$own_listings"
+manifests="$dir/manifests"
+mkdir "$own_listings" "$manifests"
 for build in ${all_builds//,/ }; do
   git show "$BUILD_TAGS$build:./$LISTING" > "$own_listings/$build.json" 2> /dev/null || rm -f "$own_listings/$build.json"
+  git -c core.quotePath=false ls-tree -r --full-tree --name-only "$BUILD_TAGS$build" | { grep '\.xcprivacy$' || true; } | while IFS= read -r path; do
+    git show "$BUILD_TAGS$build:$path"
+  done > "$manifests/$build.xcprivacy"
 done
+# 0 is no build's number: with no tag, the kit still sees to a version already with Apple, and sends nothing.
+all_builds="${all_builds:-0}"
 
 # shellcheck disable=SC2206 # KIT is "node <path>"
 kit=($KIT)
 release() { # release PLATFORM BUILDS [FLAG...]
   "${kit[@]}" store release --bundle-id "$BUNDLE_ID" --platform "$1" --builds "$2" --why "$WHY" --config "$dir/config.json" \
-    ${listing_file:+--listing "$listing_file"} "${@:3}" --json
+    ${listing_file:+--listing "$listing_file"} --privacy-manifests "$manifests" "${@:3}" --json
 }
 field() { jq -r ".result.$1 // \"\"" <<< "$answer"; }
 # The commit that closed an issue, nothing when it was closed by hand, or "unknown" when GitHub won't say which commit.
@@ -95,7 +102,7 @@ App Review rejected this version. App Store releases wait until this issue is cl
       answer="$(release "$platform" "${fixed_builds:-0}" ${first:+"$first"} --rejection-handled)" || ok=false
     fi
   fi
-  if [[ -n "$issue" && "$ok" == true && "$(field state)" != rejected && "$(field state)" != needs-build ]]; then
+  if [[ -n "$issue" && "$ok" == true && ! "$(field state)" =~ ^(rejected|needs-build|held)$ ]]; then
     number="$(jq -r .number <<< "$issue")"
     gh issue edit "$number" -R "$GITHUB_REPOSITORY" --add-label resubmitted
     [[ "$(jq -r .state <<< "$issue")" == CLOSED ]] || gh issue close "$number" -R "$GITHUB_REPOSITORY" --comment "This version is no longer rejected: $(field summary)"
@@ -111,9 +118,11 @@ App Review rejected this version. App Store releases wait until this issue is cl
   problem="$(jq -r '.error.message // .error.problem // .result.summary // empty' <<< "$answer" 2> /dev/null || true)"
   problem="${problem:-The kit failed without a message; see the run.}"
   echo "::warning::$platform: ${problem//$'\n'/ }"
-  [[ -n "$stuck_number" ]] || open_issue "$stuck" "The newest TestFlight build could not be sent to App Review:
+  body="The newest TestFlight build could not be sent to App Review:
 
 > $problem
 
 [The run](${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-}). It tries again every hour, and this issue closes by itself once it works."
+  # The reason can change from one hour to the next, so an open issue always gives today's.
+  if [[ -n "$stuck_number" ]]; then gh issue edit "$stuck_number" -R "$GITHUB_REPOSITORY" --body "$body"; else open_issue "$stuck" "$body"; fi
 done

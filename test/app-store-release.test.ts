@@ -119,6 +119,17 @@ describe("releaseToAppStore", () => {
     expect(fake.bodies[5]).toMatchObject({ attributes: { submitted: true } });
   });
 
+  it("keeps back an update that collects data Apple's answers don't cover, and only an update", async () => {
+    const manifest = "<dict><key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeGameplayContent</string><key>NSPrivacyCollectedDataTypeLinked</key><true/></dict>";
+    const page = (types: string[]) => async () => new Response(`<script id="serialized-server-data">${JSON.stringify({ identifier: "DATA_LINKED_TO_YOU", dataTypes: types })}</script>`);
+    const fake = fakeStore({ versions: [live], builds: [older, newer] });
+    await expect(run(fake, { privacyManifestsOf: () => manifest, fetchPublic: page(["Name"]) })).rejects.toThrow(/1\.0\.1 \(20\) was kept back.*Gameplay Content \(linked to the person\)/);
+    expect(fake.writes).toEqual([]);
+    await expect(run(fake, { privacyManifestsOf: () => manifest, fetchPublic: page(["Gameplay Content"]) })).resolves.toMatchObject({ state: "submitted" });
+    // Before its first approval an app has no page to compare with.
+    await expect(run(fakeStore({ versions: [], builds: [newer] }), { first: true, privacyManifestsOf: () => manifest })).resolves.toMatchObject({ state: "submitted" });
+  });
+
   it("takes What's New from the sent build's own listing, never the newer one it was given", async () => {
     const given = { whatsNew: "Also fixes what the next build fixes", whatsNewFor: "1.0.1" };
     const store = (): Store => ({ versions: [live], builds: [older, newer] });
@@ -364,7 +375,7 @@ describe("releaseToAppStore", () => {
     const fake = fakeStore({ versions: [live], builds: [older, newer] });
     await expect(run(fake, { builds: ["10"] })).resolves.toMatchObject({ state: "up-to-date", build: "10" });
     await expect(run(fake, { builds: ["20"] })).resolves.toMatchObject({ state: "submitted", build: "20" });
-    await expect(run(fake, { builds: ["3"] })).rejects.toThrow(/newest 20\), but none of them is in --builds/);
+    await expect(run(fake, { builds: ["3"] })).resolves.toMatchObject({ state: "held", summary: expect.stringMatching(/newest build is 1\.0\.1 \(20\), and no processed build is marked/) });
   });
 
   it("withdraws only the submission that holds this version, and never one that holds more", async () => {
@@ -403,7 +414,7 @@ describe("releaseToAppStore", () => {
       data: [{ id: "SET", attributes: { screenshotDisplayType: "APP_IPHONE_DUO" }, relationships: { appScreenshots: { data: [{ id: "inner" }, { id: "outer" }] } } }],
       included: [shot("inner"), shot("outer")]
     } });
-    await expect(run(fake, { fetchPicture: async () => new Response(picture) })).rejects.toThrow(/was not sent.*inner\.png and outer\.png \(APP_IPHONE_DUO, en-US\)/);
+    await expect(run(fake, { fetchPublic: async () => new Response(picture) })).rejects.toThrow(/was not sent.*inner\.png and outer\.png \(APP_IPHONE_DUO, en-US\)/);
     expect(fake.writes.join()).not.toContain("reviewSubmissions");
   });
 
@@ -417,6 +428,12 @@ describe("releaseToAppStore", () => {
     for (const versions of [[live], [{ ...live, build: "bad" }]]) {
       await expect(run(fakeStore({ versions, builds: [same] }))).resolves.toMatchObject({ state: "needs-build", build: "20" });
     }
+    const fromBranch = fakeStore({ versions: [{ ...live, version: "1.0.1", build: "B3" }], builds: [older, { ...newer, id: "B3", number: "30" }] });
+    await expect(run(fromBranch, { builds: ["10"] })).resolves.toMatchObject({ state: "held", build: "30", summary: expect.stringContaining("no newer build is marked") });
+    // Main's 1.1 was uploaded before the fix that is live, so sending it would undo the fix.
+    const wouldUndo = fakeStore({ versions: [{ ...live, version: "1.0.1", build: "B3" }], builds: [{ ...older, version: "1.1" }, { ...newer, id: "B3", number: "30" }] });
+    await expect(run(wouldUndo, { builds: ["10"] })).resolves.toMatchObject({ state: "held", build: "30" });
+    expect(wouldUndo.writes).toEqual([]);
     await expect(run(fakeStore({ versions: [live], builds: [{ id: "B3", number: "30", uploaded: newer.uploaded }] }))).resolves.toMatchObject({ state: "needs-build" });
   });
 
@@ -491,6 +508,10 @@ describe("the store commands", () => {
     const { listingOf } = (release.mock.lastCall as unknown as [{ listingOf: (build: string) => unknown }])[0];
     expect(listingOf("20")).toMatchObject({ whatsNew: "Build 20's own" });
     expect(listingOf("10")).toBeUndefined();
+    await writeFile(join(directory, "20.xcprivacy"), "<plist/>");
+    await cli.run("store", "release", "--bundle-id", "app.example", "--privacy-manifests", directory);
+    const { privacyManifestsOf } = (release.mock.lastCall as unknown as [{ privacyManifestsOf: (build: string) => string }])[0];
+    expect(privacyManifestsOf("20")).toBe("<plist/>");
     await rm(directory, { recursive: true });
   });
 
