@@ -9,6 +9,7 @@
 
 ## Unreleased
 
+- When App Review rejects an app's first version, the `app-store` action's issue says to check the App Privacy answers before closing it, and lists what the newest build declares. `store release` gives the list as `privacyToCheck`. Nothing compares the answers before a version is live, so a fix could go out without anyone knowing they fell short.
 - `store release` and the `app-store` action put the newest build that may go public into the app's internal TestFlight groups when no internal tester has it, without a notification. A problem with that is a warning and never holds up the release. Mac builds never reached a group, so nobody could try one before it went public, and a check for crashes among testers had nothing to read.
 - `store release` and the `app-store` action keep back an update that collects data the app's App Privacy answers don't cover, and name what is missing. `store release` takes `--privacy-manifests <dir>` for this. See the manual, "Every green build reaches the App Store".
 - The `app-store` action no longer fails when no build carries a `build-tags` tag: it sends nothing and says so, so an app can hold builds by tagging only those fit for the public. A fix that went live from a branch is no longer called stuck because main's tagged builds are older. An open "stuck" issue now always shows the latest reason.

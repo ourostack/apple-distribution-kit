@@ -374,7 +374,9 @@ describe("releaseToAppStore", () => {
       versions: [{ id: "V1", version: "1.0", state, build: "B1" }], builds: [older],
       submissions: [{ id: "S1", state: "UNRESOLVED_ISSUES", items: [{ id: "I1", version: "V1", state: "REJECTED" }] }]
     });
-    await expect(run(first("REJECTED"))).resolves.toMatchObject({ state: "rejected", version: "1.0" });
+    await expect(run(first("REJECTED"))).resolves.toMatchObject({ state: "rejected", version: "1.0", privacyToCheck: [] });
+    const declares = "<dict><key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypePhotosorVideos</string><key>NSPrivacyCollectedDataTypeLinked</key><true/></dict>";
+    await expect(run(first("REJECTED"), { privacyManifestsOf: () => declares })).resolves.toMatchObject({ privacyToCheck: ["Photos or Videos (linked to the person)"], summary: expect.stringContaining("App Privacy answers") });
     const answered = first("REJECTED");
     await expect(run(answered, { rejectionHandled: true })).resolves.toMatchObject({ state: "submitted", build: "10" });
     expect(answered.writes).toEqual(["PATCH /v1/appStoreVersions/V1", "PATCH /v1/reviewSubmissionItems/I1", "PATCH /v1/reviewSubmissions/S1"]);
@@ -480,7 +482,7 @@ describe("releaseToAppStore", () => {
   });
 
   it("reads a rejection with no submission, and an answer that is not a body", async () => {
-    await expect(run(fakeStore({ versions: [live, { id: "V2", version: "1.0.1", state: "REJECTED" }], builds: [newer] }))).resolves.toMatchObject({ state: "rejected" });
+    await expect(run(fakeStore({ versions: [live, { id: "V2", version: "1.0.1", state: "REJECTED" }], builds: [newer] }))).resolves.not.toHaveProperty("privacyToCheck");
     await expect(run({ client: { get: async () => "not a body", request: async () => ({}) } })).rejects.toThrow(/No App Store Connect app/);
   });
 

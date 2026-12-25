@@ -1,6 +1,6 @@
 import { AppStoreConnectError, createAppStoreConnectClient, loadAscAuth, type AppStoreConnectClient } from "./asc.js";
 import { DEFAULT_WHATS_NEW, sendWhatsNew, takenOutLine } from "./whats-new.js";
-import { missingPrivacyAnswers } from "./privacy.js";
+import { declaredInWords, missingPrivacyAnswers } from "./privacy.js";
 import { repeatedOnAppStore } from "./screenshots.js";
 import { LIVE_STATES, REJECTED_STATES, RELEASING_STATES, type ReviewPlatform } from "./review.js";
 
@@ -38,6 +38,8 @@ export interface AppStoreRelease {
   takenOut?: string[];
   /** Why internal testers could not be given the build. The release went on without them. */
   notGivenToTesters?: string;
+  /** Only when an app's first version was rejected, since nothing compares its privacy answers: the data types the newest build declares. */
+  privacyToCheck?: string[];
 }
 
 /** What a listing file says about a release: its notes, the version they are for, whether it rolls out in phases, and how it describes and rates the app. */
@@ -160,19 +162,22 @@ async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise
 
   const open = withApple ?? versions.find(({ state }) => EDITABLE.includes(state));
   const rejected = open && REJECTED_STATES.includes(open.state) ? open : undefined;
-  if (rejected && !input.rejectionHandled) {
-    return { state: "rejected", version: rejected.version, summary: `App Review rejected ${rejected.version} (${rejected.state}). Read the reason and fix it, then pass --rejection-handled, with --builds for the builds that have the fix.` };
-  }
-
   const processed = await readBuilds(client, appId, platform);
   const build = mayGoPublic(processed, input);
+  const live = versions.filter(({ state }) => APPROVED_ONCE.includes(state)).sort((a, b) => compareVersions(a.version, b.version)).at(-1);
+  const manifests = build && input.privacyManifestsOf?.(build.number);
+  if (rejected && !input.rejectionHandled) {
+    return {
+      state: "rejected", version: rejected.version, ...(live ? {} : { privacyToCheck: declaredInWords(manifests ?? "") }),
+      summary: `App Review rejected ${rejected.version} (${rejected.state}). Read the reason and fix it, then pass --rejection-handled, with --builds for the builds that have the fix.${live ? "" : " Before that, check that the published App Privacy answers cover what the build collects: nothing compares them until a version is live."}`
+    };
+  }
   if (!build) {
     if (rejected) return { state: "rejected", version: rejected.version, summary: `The rejection of ${rejected.version} is answered, and no processed TestFlight build has the fix yet. The first one that does is sent.` };
     return processed.length > 0
       ? { state: "held", summary: `Nothing was sent: TestFlight's newest build is ${processed[0]!.version} (${processed[0]!.number}), and no processed build is marked to go public.` }
       : { state: "up-to-date", summary: "There is no processed TestFlight build to send." };
   }
-  const live = versions.filter(({ state }) => APPROVED_ONCE.includes(state)).sort((a, b) => compareVersions(a.version, b.version)).at(-1);
   const liveBuild = live && (await attachedBuild(client, live.id));
   // A fix sent from a branch can be live and newer than every build that may go public, whose version may still be higher.
   const newer = processed.slice(0, processed.indexOf(build)).find(({ id }) => id === liveBuild);
@@ -183,7 +188,6 @@ async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise
       : { state: "needs-build", version: build.version, build: build.number, summary: `Build ${build.number} is ${build.version}, and ${live.version} is already approved, so Apple won't take it. Build again with the number from store next-version.` };
   }
 
-  const manifests = input.privacyManifestsOf?.(build.number);
   if (live && manifests) {
     const missing = await missingPrivacyAnswers(appId, manifests, input.fetchPublic);
     if (missing.length > 0) throw new Error(`${build.version} (${build.number}) was kept back, because it collects data that the app's App Privacy answers don't cover: ${missing.join(", ")}. Add them in App Store Connect, under App Privacy, and publish; the build goes out after that. Apple takes new answers at any time, without a new build.`);
