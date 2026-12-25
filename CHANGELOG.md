@@ -9,6 +9,7 @@
 
 ## Unreleased
 
+- `store release` and the `app-store` action put the newest build that may go public into the app's internal TestFlight groups when no internal tester has it, without a notification. Mac builds never reached a group, so nobody could try one before it went public, and a check for crashes among testers had nothing to read.
 - `store release` and the `app-store` action keep back an update that collects data the app's App Privacy answers don't cover, and name what is missing. `store release` takes `--privacy-manifests <dir>` for this. See the manual, "Every green build reaches the App Store".
 - The `app-store` action no longer fails when no build carries a `build-tags` tag: it sends nothing and says so, so an app can hold builds by tagging only those fit for the public. A fix that went live from a branch is no longer called stuck because main's tagged builds are older. An open "stuck" issue now always shows the latest reason.
 - `store release` and the `app-store` action send the listing's `version.description` and `ageRating` with every build, from the same listing as What's New, so an edit made in App Store Connect is replaced. Before, only What's New went along, so an update could go live under the last version's description and age rating.

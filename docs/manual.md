@@ -204,6 +204,8 @@ beta app review details/submissions, and build beta notifications.
 
 Once Apple has approved a version of an app, each TestFlight build of main goes to App Review by itself and goes live on approval. A version that waits for review or is in review is left alone, because taking it back sends it to the end of Apple's queue. The next run after it goes live sends the newest build.
 
+Each run also puts the newest build that may go public into the app's internal TestFlight groups, if no internal tester has it yet and the app has such a group. It sends no notification. An iPhone upload usually does this itself; a Mac upload doesn't, so without this a Mac build could go public with nobody able to try it first. It happens while an earlier version is still with App Review.
+
 The app's TestFlight workflow needs three things first:
 
 1. **It publishes only green commits of main, and tags each one** `testflight/<build number>`, or another prefix you give as `build-tags`. Only builds with such a tag on main can go public.
