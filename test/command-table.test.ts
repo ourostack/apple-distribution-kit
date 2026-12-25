@@ -40,6 +40,14 @@ describe("the command table", () => {
     expect(JSON.parse(stdout.join("")).error.code).toBe("bad-reference");
   });
 
+  it("takes --why on every command other people see, and needs it on none", async () => {
+    const others = commands.filter((command) => command.effect === "others");
+    expect(others.length).toBeGreaterThan(0);
+    for (const command of others) expect([command.name, command.why ?? "optional"]).toEqual([command.name, "optional"]);
+    const cli = createCli({ stdout: () => undefined, stderr: () => undefined });
+    await expect(cli(["testflight", "publish", "--channel", "c", "--app-id", "a", "--build-id", "b", "--dry-run"])).resolves.toBe(0);
+  });
+
   it("previews a command other people see with --dry-run, and sends nothing", async () => {
     const stdout: string[] = [];
     const cli = createCli({ stdout: (chunk) => stdout.push(chunk), stderr: () => undefined });

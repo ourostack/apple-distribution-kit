@@ -84,7 +84,7 @@ function wrongReference(io: CliIo, argv: string[], command: string): number | un
   return undefined;
 }
 
-/** The kit's check of a command line before it runs: unknown flags, missing arguments, a missing --why, a bad value. */
+/** The kit's check of a command line before it runs: unknown flags, missing arguments, a bad value. */
 function rejectedByKit(io: CliIo, argv: string[]): number | undefined {
   const words = argv.filter((arg) => arg !== "--json");
   if (words.length === 0 || words[0] === "help" || words.includes("--help") || words.includes("--version")) return undefined;

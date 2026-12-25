@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createCli } from "./why-shim.ts";
+import { createCli } from "../src/cli-core.js";
 import {
   buildExportOptions,
   c99ExtIdentifier,

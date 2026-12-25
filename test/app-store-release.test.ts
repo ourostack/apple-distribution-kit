@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { compareVersions, listingWords, nextVersion, readNextVersionFromConfig, releaseToAppStore, releaseToAppStoreFromConfig } from "../src/app-store-release.js";
 import { DEFAULT_WHATS_NEW } from "../src/whats-new.js";
 import { AppStoreConnectError, createAppStoreConnectClient, type AppStoreConnectClient } from "../src/asc.js";
-import { createCli } from "./why-shim.ts";
+import { createCli } from "../src/cli-core.js";
 
 type Row = Record<string, unknown>;
 interface Store {

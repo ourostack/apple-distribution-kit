@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AppStoreConnectError, type AppStoreConnectClient } from "../src/asc.js";
-import { createCli } from "./why-shim.ts";
+import { createCli } from "../src/cli-core.js";
 import {
   readReviewMessages,
   readReviewStatus,

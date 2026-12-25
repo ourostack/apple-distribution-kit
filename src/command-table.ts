@@ -43,7 +43,6 @@ const declared = [
     name: "store release",
     summary: "Send the newest TestFlight build to App Review with automatic release. A version already with App Review is left alone, and the next run after it goes live sends the newest build. Safe to run at any time: it does only what is left.",
     effect: "others",
-    why: "required",
     flags: {
       "bundle-id": flag("string", "The app's bundle id.", { required: true }),
       platform: flag("enum", "IOS or MAC_OS. Defaults to IOS.", { values: ["IOS", "MAC_OS"] }),
@@ -82,7 +81,6 @@ const declared = [
     name: "testflight publish",
     summary: "Build or apply TestFlight App Store Connect requests. Apply changes beta groups and builds other testers see.",
     effect: "others",
-    why: "required",
     flags: {
       channel,
       "app-id": flag("string", "The App Store Connect app id.", { required: true }),
@@ -100,7 +98,6 @@ const declared = [
     name: "xcode run",
     summary: "Build or run Apple toolchain commands. Apply can upload or notarize, which other people see.",
     effect: "others",
-    why: "required",
     flags: {
       kind: flag("enum", "The toolchain command.", {
         required: true,
@@ -171,7 +168,6 @@ const declared = [
     name: "signing create-certificate",
     summary: "Create the long-lived CI signing certificate once.",
     effect: "others",
-    why: "required",
     flags: {
       "out-dir": flag("string", "Where the key and certificate are written.", { required: true }),
       "certificate-type": flag("string", "The certificate type, such as DISTRIBUTION."),
@@ -196,7 +192,6 @@ const declared = [
     name: "signing profiles",
     summary: "Fetch provisioning profiles and write the signing settings for a build.",
     effect: "others",
-    why: "required",
     flags: {
       state: flag("string", "The signing state file.", { required: true }),
       "team-id": flag("string", "The team id.", { required: true }),
@@ -227,7 +222,6 @@ const declared = [
     name: "signing revoke-api-certificates",
     summary: "Revoke the API certificates created since a baseline. Revocation affects other people's builds.",
     effect: "others",
-    why: "required",
     flags: {
       baseline: flag("string", "The snapshot taken before the run.", { required: true }),
       "dry-run": flag("boolean", "List what would be revoked, and revoke nothing."),
@@ -284,14 +278,12 @@ const declared = [
     name: "developer keys apply",
     summary: "Apply a developer portal key plan. Creates or revokes keys other people's builds use.",
     effect: "others",
-    why: "required",
     flags: { "team-id": teamId, environment, "session-file": sessionFile, "plan-file": planFile },
   }),
   defineCommand({
     name: "developer keys reconcile",
     summary: "Reconcile a developer portal key plan with the portal, reading the portal first. Applies what is missing.",
     effect: "others",
-    why: "required",
     flags: { "team-id": teamId, environment, "session-file": sessionFile, "plan-file": planFile },
   }),
   defineCommand({
@@ -316,14 +308,12 @@ const declared = [
     name: "developer services apply",
     summary: "Apply a developer portal Services ID plan. Changes sign-in configuration other people use.",
     effect: "others",
-    why: "required",
     flags: { "team-id": teamId, environment, "session-file": sessionFile, "plan-file": planFile },
   }),
   defineCommand({
     name: "developer services reconcile",
     summary: "Reconcile a developer portal Services ID plan with the portal. Applies what is missing.",
     effect: "others",
-    why: "required",
     flags: { "team-id": teamId, environment, "session-file": sessionFile, "plan-file": planFile },
   }),
 ];
