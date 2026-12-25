@@ -9,6 +9,8 @@
 
 ## Unreleased
 
+- `store release` and the `app-store` action keep back an update that collects data the app's App Privacy answers don't cover, and name what is missing. `store release` takes `--privacy-manifests <dir>` for this. See the manual, "Every green build reaches the App Store".
+- The `app-store` action no longer fails when no build carries a `build-tags` tag: it sends nothing and says so, so an app can hold builds by tagging only those fit for the public. A fix that went live from a branch is no longer called stuck because main's tagged builds are older. An open "stuck" issue now always shows the latest reason.
 - `store release` and the `app-store` action send the listing's `version.description` and `ageRating` with every build, from the same listing as What's New, so an edit made in App Store Connect is replaced. Before, only What's New went along, so an update could go live under the last version's description and age rating.
 - `xcode run --kind altool-upload --platform ios` stops unless Ouro Feel passed on the exact commit in the checkout, on an iPhone Duo folded shut and every other phone it ran on, in the same workflow run or an earlier one. Ari found a chat he couldn't read and a clock that vanished in builds no Feel check had seen (2026-12-24). See the manual, "TestFlight Lane".
 - `xcode run --kind altool-upload` and `altool-validate` stop when the `.ipa` allows push in its profile but was signed without it, or lacks anything in the file you pass as `--entitlements`. Five builds of Housesitter went to TestFlight that no notification could ever reach, because an unsigned archive drops its entitlements and the export says nothing.
