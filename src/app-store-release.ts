@@ -137,6 +137,11 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
     return { state: "not-approved-yet", summary: "App Review has not approved a version of this app yet, so nothing was sent. Make the first submission with --first." };
   }
 
+  const processed = await readBuilds(client, appId, platform);
+  const build = processed.find(({ number }) => input.builds?.includes(number) ?? true);
+  // While an earlier version is with Apple, so people can try this one before its turn.
+  if (build) await giveToTesters(client, appId, build.id);
+
   const approved = versions.find(({ state }) => state === "PENDING_DEVELOPER_RELEASE");
   if (approved) {
     await client.request({ method: "POST", path: "/v1/appStoreVersionReleaseRequests", body: { data: { type: "appStoreVersionReleaseRequests", relationships: { appStoreVersion: ref("appStoreVersions", approved.id) } } } });
@@ -155,8 +160,6 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
     return { state: "rejected", version: rejected.version, summary: `App Review rejected ${rejected.version} (${rejected.state}). Read the reason and fix it, then pass --rejection-handled, with --builds for the builds that have the fix.` };
   }
 
-  const processed = await readBuilds(client, appId, platform);
-  const build = processed.find(({ number }) => input.builds?.includes(number) ?? true);
   if (!build) {
     if (rejected) return { state: "rejected", version: rejected.version, summary: `The rejection of ${rejected.version} is answered, and no processed TestFlight build has the fix yet. The first one that does is sent.` };
     return processed.length > 0
@@ -249,6 +252,24 @@ export async function readNextVersionFromConfig(input: { configPath: string; bas
 
 function leftAlone({ version, state }: Version): AppStoreRelease {
   return { state: "under-review", version, summary: `${version} is ${state}, so it was left alone. The next run after it goes live sends the newest build.` };
+}
+
+/**
+ * Puts a build that no internal tester has into the app's internal TestFlight groups, without a notification. An iPhone
+ * upload does this itself with testflight publish; a Mac upload stops once Apple has the build, so nobody could try it.
+ */
+async function giveToTesters(client: AppStoreConnectClient, appId: string, buildId: string): Promise<void> {
+  const internal = async (query: Record<string, string>) =>
+    list(await client.get("/v1/betaGroups", { ...query, limit: "200" })).filter((group) => attributes(group).isInternalGroup === true);
+  const groups = await internal({ "filter[app]": appId });
+  if (groups.length === 0 || groups.some((group) => attributes(group).hasAccessToAllBuilds === true)) return;
+  if ((await internal({ "filter[builds]": buildId })).length > 0) return;
+  const { data: detail } = (await client.get(`/v1/builds/${buildId}/buildBetaDetail`)) as { data: { id: string } };
+  if (attributes(detail).internalBuildState !== "READY_FOR_BETA_TESTING") return;
+  await patch(client, "buildBetaDetails", detail.id, { autoNotifyEnabled: false });
+  for (const { id } of groups) {
+    await client.request({ method: "POST", path: `/v1/betaGroups/${String(id)}/relationships/builds`, body: { data: [{ type: "builds", id: buildId }] } });
+  }
 }
 
 /** Takes a waiting version back so its build can change. Apple refuses once the review has started. */

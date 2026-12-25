@@ -330,7 +330,7 @@ const declared = [
 
 /** What each command other people see would do, and who would see it: its `--dry-run` preview. */
 const PREVIEWS: Readonly<Record<string, readonly [who: string, summary: string]>> = {
-  "store release": ["App Review, and everyone on the App Store once it is approved", "Would send the newest TestFlight build to App Review, to go live on approval."],
+  "store release": ["the app's internal TestFlight testers, App Review, and everyone on the App Store once it is approved", "Would send the newest TestFlight build to App Review, to go live on approval."],
   "testflight publish": ["the testers in the beta groups named in the manifest", "Would send the TestFlight requests to App Store Connect."],
   "xcode run": ["anyone with access to the app's upload or notarization", "Would run the Apple toolchain command, which can upload or notarize the build."],
   "signing create-certificate": ["everyone who signs builds with this account", "Would create a signing certificate on the Apple account."],

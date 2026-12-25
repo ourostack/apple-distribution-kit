@@ -10,6 +10,10 @@ import { createCli } from "./why-shim.ts";
 
 type Row = Record<string, unknown>;
 interface Store {
+  /** TestFlight groups, and the builds each one has. */
+  groups?: Record<string, { internal: boolean; all?: boolean; has?: string[] }>;
+  /** The internal TestFlight state of every build. */
+  beta?: string;
   versions: { id: string; version: string; state: string; build?: string; releaseType?: string }[];
   builds?: { id: string; number: string; version?: string; uploaded: string }[];
   submissions?: { id: string; state: string; submittedDate?: string; items?: { id: string; version?: string; state?: string }[] }[];
@@ -38,6 +42,11 @@ function fakeStore(store: Store) {
   let pendingReads = -1;
   const get: AppStoreConnectClient["get"] = async (path, query = {}) => {
     if (path === "/v1/apps") return { data: [{ id: "APP", attributes: { bundleId: "app.example", primaryLocale: "en-US" } }] };
+    if (path === "/v1/betaGroups") {
+      const groups = Object.entries(store.groups ?? {}).filter(([, group]) => query["filter[app]"] === "APP" || group.has?.includes(query["filter[builds]"]!));
+      return { data: groups.map(([id, { internal, all }]) => ({ id, attributes: { isInternalGroup: internal, hasAccessToAllBuilds: all ?? false } })) };
+    }
+    if (path.endsWith("/buildBetaDetail")) return { data: { id: "BETA", attributes: { internalBuildState: store.beta ?? "READY_FOR_BETA_TESTING" } } };
     if (path === "/v1/apps/APP/appInfos") {
       return { data: store.rating ? [{ id: "GONE", attributes: { state: "REPLACED_WITH_NEW_INFO" } }, { id: "LIVE", attributes: { state: "READY_FOR_DISTRIBUTION" } }, { id: "OPEN", attributes: { state: store.ratingState ?? "PREPARE_FOR_SUBMISSION" } }] : [] };
     }
@@ -117,6 +126,25 @@ describe("releaseToAppStore", () => {
     expect(fake.bodies[1]).toMatchObject({ attributes: { versionString: "1.0.1", releaseType: "AFTER_APPROVAL" }, relationships: { build: { data: { id: "B2" } } } });
     expect(fake.bodies[2]).toMatchObject({ attributes: { whatsNew: DEFAULT_WHATS_NEW } });
     expect(fake.bodies[5]).toMatchObject({ attributes: { submitted: true } });
+  });
+
+  it("gives internal testers a build none of them has, even while another version is with Apple", async () => {
+    const groups = { TEAM: { internal: true, has: ["B1"] }, PALS: { internal: false, has: ["B2"] } };
+    const waits: Store = { ...waitingFor("B1"), builds: [newer, older], groups };
+    const fake = fakeStore(waits);
+    await expect(run(fake)).resolves.toMatchObject({ state: "under-review" });
+    // Quietly: Apple would otherwise tell every tester about each Mac build.
+    expect(fake.writes).toEqual(["PATCH /v1/buildBetaDetails/BETA", "POST /v1/betaGroups/TEAM/relationships/builds"]);
+    expect(fake.bodies).toMatchObject([{ attributes: { autoNotifyEnabled: false } }, [{ type: "builds", id: "B2" }]]);
+    // A build that may not go public is not handed out, nor one they have, one Apple isn't ready with, or one Apple gives them itself.
+    for (const [store, builds] of [
+      [waits, ["10"]], [waits, []], [{ ...waits, beta: "MISSING_EXPORT_COMPLIANCE" }, ["20"]],
+      [{ ...waits, groups: { TEAM: { internal: true, all: true } } }, ["20"]], [{ ...waits, groups: { PALS: { internal: false } } }, ["20"]]
+    ] as [Store, string[]][]) {
+      const quiet = fakeStore(store);
+      await run(quiet, { builds });
+      expect(quiet.writes).toEqual([]);
+    }
   });
 
   it("keeps back an update that collects data Apple's answers don't cover, and only an update", async () => {
