@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { discoverConfigPath, loadConfig, resolveManifestPath } from "../src/index.js";
-import { createCli } from "./why-shim.ts";
+import { createCli } from "../src/cli-core.js";
 
 const tempDirs: string[] = [];
 

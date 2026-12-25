@@ -7,10 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 import { CookieJar } from "tough-cookie";
 import { DeveloperError, type CliDependencies, type DeveloperClient, type DeveloperEnrollment, type DeveloperErrorCode, type DeveloperSession } from "../src/index.js";
-import * as kitBase from "../src/index.js";
-import { createCli as createCliWithWhy } from "./why-shim.ts";
+import * as kit from "../src/index.js";
 
-const kit = { ...kitBase, createCli: createCliWithWhy };
 
 const teamId = "743GT2AJ24";
 const secret = "COOKIE_SECRET_MUST_NOT_LEAK";

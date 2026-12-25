@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { AppStoreConnectClient } from "../src/asc.js";
 import { repeatedOnAppStore } from "../src/screenshots.js";
-import { createCli } from "./why-shim.ts";
+import { createCli } from "../src/cli-core.js";
 
 // The pictures that were on the App Store, made small. duo-november is Spoonjoy's iPhone Duo set that showed two
 // pictures twice; dark is three of Drift Remote's, different screens that are all nearly black; pages is two of Ouro

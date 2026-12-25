@@ -6,10 +6,8 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
-import * as kitBase from "../src/index.js";
-import { createCli as createCliWithWhy } from "./why-shim.ts";
+import * as kit from "../src/index.js";
 
-const kit = { ...kitBase, createCli: createCliWithWhy };
 
 const home = vi.hoisted(() => `${process.cwd()}/node_modules/.cache/developer-key-home-${Date.now()}-${process.pid}`);
 vi.mock("node:os", () => ({ homedir: () => home }));

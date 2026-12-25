@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createCli } from "./why-shim.ts";
+import { createCli } from "../src/cli-core.js";
 import { checkLoginServices, collectLoginServiceSources, THIRD_PARTY_LOGIN_MARKERS } from "../src/login-services.js";
 
 const ENTITLED = `<?xml version="1.0" encoding="UTF-8"?>

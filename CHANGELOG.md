@@ -1,7 +1,7 @@
 # Changelog
 
 - Every command passes the kit's parse first, so an unknown flag, a missing argument or a bad value is refused with the kit's error (exit 2 usage, or 3 invalid), before any work runs.
-- **Breaking for commands other people see:** `--why "<who asked you, and what they said>"` is now required on `testflight publish`, `xcode run`, `signing create-certificate`, `signing profiles`, `signing revoke-api-certificates`, and `developer keys apply|reconcile` and `developer services apply|reconcile`. This applies to `--mode dry-run` too. A caller that passed none must add it.
+- Commands other people see take `--why "<who asked you, and what they said>"`, and none of them needs it: `store release`, `testflight publish`, `xcode run`, `signing create-certificate`, `signing profiles`, `signing revoke-api-certificates`, and `developer keys apply|reconcile` and `developer services apply|reconcile`. For a while a call without it was refused. Ouro AX no longer asks for that.
 - `--dry-run` on a command other people see previews what it would do and who would see it, and sends nothing. `signing revoke-api-certificates` keeps its own `--dry-run`.
 - A malformed `--team-id`, `--key-id` or identifier on a `developer` command other people see is refused before anything runs, and the error says where to get a right one.
 - The command table declares every command's flags. A flag it does not declare is refused.
