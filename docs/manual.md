@@ -132,7 +132,8 @@ feel:
 
 Given `app-ref`, each job's name ends in the commit it tested, so a run for another commit never counts, and neither
 does the pull request's: merging makes a new commit. The upload stops with `feel_not_run`, sending nothing, when the
-Duo's job is missing or any phone's job failed.
+Duo's job is missing or any phone's job failed. It also stops, naming the files, when a file that is in git changed
+after the checkout: what would be sent isn't the commit Ouro Feel ran on.
 
 The upload passes altool `--wait`, so it returns only once App Store Connect has
 processed the build, which can take an hour. A caller that polls processing
