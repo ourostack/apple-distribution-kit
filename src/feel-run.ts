@@ -11,7 +11,8 @@ export async function missingFeelRun(execute: (argv: string[]) => Promise<RawCom
   if (head.exitCode !== 0) return "Run this in the app's checkout, so its commit can be read.";
   const sha = head.stdout.trim();
   const changed = await execute(["git", "status", "--porcelain", "--untracked-files=no"]);
-  if (changed.stdout.trim()) return "This checkout has changes that are not in a commit, so no Ouro Feel run covers what would be sent.";
+  const files = changed.stdout.split("\n").filter(Boolean).map((line) => line.slice(3));
+  if (files.length) return `This checkout has changes that are not in a commit, so no Ouro Feel run covers what would be sent: ${files.join(", ")}.`;
   const read = (path: string, list: string) => execute(["gh", "api", "--paginate", `repos/{owner}/{repo}/${path}?per_page=100`, "--jq", `.${list}[] | {name, conclusion} | tojson`]);
   const answers = [await read(`commits/${sha}/check-runs`, "check_runs"), ...(run ? [await read(`actions/runs/${run}/jobs`, "jobs")] : [])];
   if (answers.some(({ exitCode }) => exitCode !== 0)) return `GitHub did not say what ran on ${sha}. Give gh a token that can read this repository's checks and runs (GH_TOKEN in Actions, with checks: read and actions: read).`;

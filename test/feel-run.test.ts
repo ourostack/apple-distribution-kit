@@ -48,7 +48,7 @@ describe("an iPhone build goes up only after Ouro Feel passed on its commit", ()
   });
 
   it("refuses what it can't tie to a commit", async () => {
-    expect(await missingFeelRun(machine([DUO], { dirty: " M App.swift\n" }).execute)).toContain("changes that are not in a commit");
+    expect(await missingFeelRun(machine([DUO], { dirty: " M App.swift\nM  Package.resolved\n" }).execute)).toMatch(/changes that are not in a commit.*: App\.swift, Package\.resolved\.$/);
     expect(await missingFeelRun(machine([DUO], { git: false }).execute)).toContain("Run this in the app's checkout");
     expect(await missingFeelRun(machine(undefined).execute)).toContain("GitHub did not say");
   });
