@@ -1,0 +1,116 @@
+name: TestFlight (reusable)
+
+# Every change to an iPhone or iPad app that passes its checks on main goes to its testers by itself, from the app's
+# first build. An app calls this from its own .github/workflows/testflight.yml: docs/manual.md, "Every green change
+# reaches testers", has that file. testflight/lane.mjs chooses the commit, testflight/ship.sh builds and signs it.
+on:
+  workflow_call:
+    inputs:
+      name: { description: "The app's name, in the jobs' names", type: string, required: true }
+      bundle-id: { description: "The app's bundle id. The app must exist in App Store Connect", type: string, required: true }
+      project: { description: "Path of the .xcodeproj", type: string, required: true }
+      scheme: { description: "The scheme that archives the app", type: string, required: true }
+      feel-scheme: { description: "The scheme whose UI tests hold the Ouro Feel tests, when it isn't the one above", type: string, default: "" }
+      feel-tests: { description: "The app's Ouro Feel tests, such as MyAppUITests/FeelUITests. They run on a folded iPhone Duo, on the commit that goes out", type: string, required: true }
+      app: { description: "What the app is built from, as git paths with spaces between. A change anywhere else sends nothing, and neither does a .md file", type: string, required: true }
+      checks: { description: "The workflow files that must have passed on the commit, with spaces between. Each has to run on every push to main", type: string, default: ci.yml }
+      prepare: { description: "Shell, run in the app's checkout before a build, such as xcodegen generate", type: string, default: "" }
+      runner: { description: "The Mac it builds and tests on", type: string, default: xcode-27 }
+      send: { description: "false signs the caller's own commit as a release does and sends nothing, to try a change to signing", type: boolean, default: true }
+      kit-ref: { description: "For trying a change to this workflow: the kit's branch", type: string, default: main }
+    secrets:
+      key-id: { description: "App Store Connect API key id", required: true }
+      issuer-id: { description: "App Store Connect API issuer id", required: true }
+      key-base64: { description: "App Store Connect API key, base64", required: true }
+
+jobs:
+  pick:
+    name: Which commit is ready?
+    if: inputs.send
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, actions: read, statuses: write }
+    outputs: { sha: "${{ steps.pick.outputs.sha }}" }
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: "${{ github.event.repository.default_branch }}", fetch-depth: 0 }
+      - &lane
+        uses: actions/checkout@v5
+        with: { repository: ourostack/apple-distribution-kit, ref: "${{ inputs.kit-ref }}", path: .adk, persist-credentials: false }
+      - id: pick
+        env: { GH_TOKEN: "${{ github.token }}", APP: "${{ inputs.app }}", CHECKS: "${{ inputs.checks }}" }
+        run: node .adk/testflight/lane.mjs pick
+
+  feel:
+    name: Ouro Feel
+    needs: pick
+    if: needs.pick.outputs.sha != ''
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: ${{ inputs.name }}
+      app-ref: ${{ needs.pick.outputs.sha }}
+      project: ${{ inputs.project }}
+      scheme: ${{ inputs.feel-scheme || inputs.scheme }}
+      only-testing: ${{ inputs.feel-tests }}
+      phones: '["iPhone Duo"]'
+      runner: ${{ inputs.runner }}
+      prepare: ${{ inputs.prepare }}
+
+  publish:
+    name: ${{ inputs.send && 'Send it to testers' || 'Sign it, and send nothing' }}
+    needs: [pick, feel]
+    if: ${{ !cancelled() && (needs.feel.result == 'success' || !inputs.send) }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 110
+    permissions: { contents: write, actions: read, checks: read, statuses: write }
+    env:
+      LC_ALL: en_US.UTF-8
+      GH_TOKEN: ${{ github.token }}
+      BUNDLE_ID: ${{ inputs.bundle-id }}
+      PROJECT: ${{ inputs.project }}
+      SCHEME: ${{ inputs.scheme }}
+      SEND: ${{ inputs.send }}
+      KIT_WHY: "This app sends every change that passes its checks on main to its testers."
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: "${{ needs.pick.outputs.sha }}", persist-credentials: false }
+      - *lane
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - name: Build the kit
+        working-directory: .adk
+        run: npm ci --loglevel=error
+      - uses: actions/checkout@v5
+        with: { repository: ourostack/ouro-ui-apple, path: .ouro-ui-apple, persist-credentials: false }
+      - name: The newest Xcode here, and XcodeGen
+        run: |
+          sh .ouro-ui-apple/scripts/select-xcode.sh 27.1
+          cd .ouro-ui-apple && scripts/install-xcodegen.sh
+      - name: Prepare the app
+        if: inputs.prepare != ''
+        env: { PREPARE: "${{ inputs.prepare }}" }
+        run: bash -eo pipefail -c "$PREPARE"
+      - name: The package versions Ouro Feel tested
+        if: inputs.send
+        uses: ourostack/ouro-ui-apple/.github/actions/tested-packages@main
+        with: { name: "${{ inputs.name }}" }
+      - name: Write the App Store Connect key
+        id: key
+        env: { ID: "${{ secrets.key-id }}", ISSUER: "${{ secrets.issuer-id }}", KEY: "${{ secrets.key-base64 }}" }
+        run: |
+          [ -n "$ID" ] && [ -n "$ISSUER" ] && [ -n "$KEY" ] || { echo "::error::The App Store Connect key's secrets are empty in this repository."; exit 1; }
+          umask 077; mkdir -p "$RUNNER_TEMP/asc"; printf %s "$KEY" | base64 -D > "$RUNNER_TEMP/asc/key.p8"
+          jq -n --arg id "$ID" --arg issuer "$ISSUER" --arg key "$RUNNER_TEMP/asc/key.p8" '{keyId: $id, issuerId: $issuer, privateKeyPath: $key}' > "$RUNNER_TEMP/asc/config.json"
+          echo "APPLE_DISTRIBUTION_KIT_CONFIG=$RUNNER_TEMP/asc/config.json" >> "$GITHUB_ENV"
+      - name: Note which certificates exist
+        run: node .adk/dist/cli.js signing snapshot-certificates --out "$RUNNER_TEMP/certificates.json"
+      - name: Build and sign it, and send it to Apple
+        id: ship
+        run: .adk/testflight/ship.sh
+      - name: Give it to testers, and read that back from Apple
+        if: inputs.send
+        run: node .adk/testflight/lane.mjs out "${{ steps.ship.outputs.build }}"
+      # Apple mails the account holder whenever a certificate is revoked, so a release must make none.
+      - name: Signing made no certificate
+        if: always() && steps.key.outcome == 'success'
+        run: node .adk/dist/cli.js signing revoke-api-certificates --why "$KIT_WHY" --best-effort --baseline "$RUNNER_TEMP/certificates.json" | tee "$RUNNER_TEMP/revoke.txt" && grep -q "Nothing to revoke" "$RUNNER_TEMP/revoke.txt"

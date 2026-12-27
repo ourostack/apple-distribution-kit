@@ -202,13 +202,64 @@ The TestFlight request builder covers the App Store Connect resources exposed by
 Apple's OpenAPI spec: beta groups, beta build localizations, build beta details,
 beta app review details/submissions, and build beta notifications.
 
+## Every green change reaches testers
+
+Set this up with an iPhone or iPad app's first build, so nobody ever has to send one by hand. Every change to the app that passes its checks on main goes to its internal TestFlight testers by itself, with the version and build number worked out, and a commit is never sent twice.
+
+It needs no `apple-distribution.json` and no script of the app's own. These come first, or its runs fail:
+
+1. The app has its record in App Store Connect, with an internal TestFlight group that has its testers.
+2. The app has an icon, and its `Info.plist` has `ITSAppUsesNonExemptEncryption`.
+3. The app's target has `DEVELOPMENT_TEAM` and `MARKETING_VERSION`. The `Info.plist` of the app and of each extension has `$(MARKETING_VERSION)` as `CFBundleShortVersionString` and `$(CURRENT_PROJECT_VERSION)` as `CFBundleVersion`. XcodeGen writes `1.0` and `1` unless `project.yml` says so under `info: properties:`, and then Apple would refuse the second build.
+4. The app's UI tests have an [Ouro Feel](https://github.com/ourostack/ouro-ui-apple/blob/main/docs/ouro-feel/README.md) test.
+5. The app's own checks run on every push to main, in a workflow file such as `ci.yml`.
+6. The repository has the App Store Connect key as three secrets: `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID` and `APP_STORE_CONNECT_API_KEY_BASE64`. It can also use the `xcode-27` Mac, or names another Mac with Xcode 27.1 or newer as `runner`.
+
+Then add `.github/workflows/testflight.yml`. Under `workflows:` goes the `name:` of the checks' workflow, and under `checks:` its file:
+
+```yaml
+name: TestFlight
+on:
+  workflow_run: { workflows: [CI], types: [completed], branches: [main] }
+  schedule: [{ cron: "41 * * * *" }] # In case a finished run started nothing, and for one more try after a failure
+  workflow_dispatch:
+permissions: { contents: write, actions: read, checks: read, statuses: write }
+concurrency: { group: testflight, cancel-in-progress: false }
+jobs:
+  testflight:
+    uses: ourostack/apple-distribution-kit/.github/workflows/testflight.yml@main
+    with:
+      name: Example
+      bundle-id: app.example
+      project: Example.xcodeproj
+      scheme: Example
+      feel-tests: ExampleUITests/FeelUITests # a test target and class
+      app: Example ExampleWidget project.yml # every folder and file the app is built from: a change in one left out sends nothing
+      checks: ci.yml
+      prepare: xcodegen generate # leave this out when the project is in git
+    secrets:
+      key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      issuer-id: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+      key-base64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+```
+
+- **Which commit goes out:** main's newest that passed every workflow in `checks`, when something in `app` changed since the last build. The Ouro Feel tests then run on that exact commit, on a folded iPhone Duo, before it is built.
+- **Signing** needs no certificate or profile of yours: Apple signs with the team's cloud-managed certificate. The app's entitlements go along, and so do its extensions' own. The run fails if signing made a certificate.
+- **Testers** get no notification for each build. TestFlight shows them the newest.
+- **A failure** is tried once more within the hour, and then waits for the next change to the app. Running the workflow by hand tries it again.
+- **To hold builds on purpose**, put the reason in `distribution/testflight-held.txt`. Delete the file to go on.
+- **To try a change to signing** in a pull request, call the workflow with `send: false`. It signs that commit as a release does and sends nothing. The app needs its App Store Connect record for that too.
+- **What's out:** a commit whose build testers have carries the tag `testflight/<build>` and the status "Build <build> is on TestFlight". The next section sends those builds to the App Store.
+
+A Mac app, or an app in a workspace, isn't covered yet: write its workflow with the commands in "TestFlight Lane".
+
 ## Every green build reaches the App Store
 
 Once Apple has approved a version of an app, each TestFlight build of main goes to App Review by itself and goes live on approval. A version that waits for review or is in review is left alone, because taking it back sends it to the end of Apple's queue. The next run after it goes live sends the newest build.
 
 Each run also puts the newest build that may go public into the app's internal TestFlight groups, if no internal tester has it yet and the app has such a group. It sends no notification, and the run says which build it gave them. If it can't, the run says why as a warning and the release goes on. An iPhone upload usually does this itself; a Mac upload doesn't, so without this a Mac build could go public with nobody able to try it first. It happens while an earlier version is still with App Review.
 
-The app's TestFlight workflow needs three things first:
+The workflow in "Every green change reaches testers" does the first two. An app with a TestFlight workflow of its own needs all three:
 
 1. **It publishes only green commits of main, and tags each one** `testflight/<build number>`, or another prefix you give as `build-tags`. Only builds with such a tag on main can go public.
 2. **It takes the version number from the kit**, where it already builds the kit and writes its key config, and passes the number to `xcodebuild` as `MARKETING_VERSION`. Apple closes a number once it is approved, so a project that keeps its own stops after one release. While a version is with App Review, new builds already get the number after it:
@@ -218,7 +269,7 @@ The app's TestFlight workflow needs three things first:
    ```
 3. **You know its `name:`**, for `workflows:` below.
 
-Then add `.github/workflows/app-store.yml`:
+Then add `.github/workflows/app-store.yml`. It can be there from the start: it sends nothing until Apple has approved a first version, but it needs the app's record and the key.
 
 ```yaml
 name: App Store
@@ -226,7 +277,7 @@ on:
   workflow_run: { workflows: [TestFlight], types: [completed] }
   schedule: [{ cron: "23 * * * *" }]
   workflow_dispatch:
-permissions: { contents: read, issues: write, pull-requests: read }
+permissions: { contents: read, issues: write, pull-requests: read, statuses: read }
 concurrency: { group: app-store, cancel-in-progress: false }
 jobs:
   release:

@@ -288,7 +288,7 @@ const mayGoPublic = (builds: readonly Build[], input: ReleaseInput) => builds.fi
  * Puts a build that no internal tester has into the app's internal TestFlight groups, without a notification. An iPhone
  * upload does this itself with testflight publish; a Mac upload stops once Apple has the build, so nobody could try it.
  */
-async function giveToTesters(client: AppStoreConnectClient, input: ReleaseInput): Promise<string | undefined> {
+export async function giveToTesters(client: AppStoreConnectClient, input: ReleaseInput): Promise<string | undefined> {
   const { id: appId } = await findApp(client, input.bundleId);
   const build = mayGoPublic(await readBuilds(client, appId, input.platform), input);
   if (!build) return undefined;
