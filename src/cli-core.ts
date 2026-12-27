@@ -145,7 +145,9 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
       return storeCommand(io, json, args, async (common) => {
         const listing = optionValue(args, "--listing");
         const own = optionValue(args, "--build-listings");
-        const read = (file: string) => listingWords(JSON.parse(readFileSync(file, "utf8")), args.includes("--whole-listing"));
+        const whole = args.includes("--whole-listing");
+        if (whole && !listing) throw new Error("There is no listing file to send. Pass --listing with the app's listing file; the app-store action leaves it out when the file isn't there.");
+        const read = (file: string) => listingWords(JSON.parse(readFileSync(file, "utf8")), whole);
         const screenshots = optionValue(args, "--screenshots");
         const manifests = optionValue(args, "--privacy-manifests");
         const builds = optionValue(args, "--builds");

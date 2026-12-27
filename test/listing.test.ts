@@ -25,7 +25,7 @@ const shot = (id: string, png: Buffer, state = "COMPLETE"): Shot => ({ id, fileN
 const [one, two, three] = [picture(0), picture(3), picture(5)];
 
 /** A made-up App Store Connect that keeps an app's page, so a test sees the page that a run leaves behind. */
-function appStore(start: { state?: string; info?: string | null; category?: string | null; review?: Row | null; sets?: Record<string, Shot[]>; languages?: string[]; work?: (reads: number) => string; uploads?: (attempt: number) => number | Error; loses?: boolean } = {}) {
+function appStore(start: { state?: string; info?: string | null; category?: string | null; review?: Row | null; sets?: Record<string, Shot[]>; languages?: string[]; work?: (reads: number) => string; uploads?: (attempt: number) => number | Error; loses?: boolean; lingers?: boolean; refuses?: (type: string, attributes: Row) => string | undefined } = {}) {
   const page = {
     version: { copyright: "2025 A" } as Row,
     words: Object.fromEntries((start.languages ?? ["en-US"]).map((locale) => [locale, { locale, description: "Old", keywords: "a,b", promotionalText: "Same" } as Row])),
@@ -37,6 +37,7 @@ function appStore(start: { state?: string; info?: string | null; category?: stri
   const writes: string[] = [];
   let reads = 0;
   let made = 0;
+  const lingering: Shot[] = [];
   let attempts = 0;
   const versions = () => [{ id: "V1", attributes: { versionString: "1.0", appStoreState: "READY_FOR_SALE" } },
     ...(start.state ? [{ id: "V2", attributes: { versionString: "1.1", appStoreState: start.state } }] : [])];
@@ -48,7 +49,11 @@ function appStore(start: { state?: string; info?: string | null; category?: stri
     if (path === "/v1/builds") return { data: [{ id: "B2", attributes: { version: "20", uploadedDate: "2026-12-22T10:00:00Z" }, relationships: { preReleaseVersion: { data: { id: "T" } } } }], included: [{ id: "T", attributes: { version: "1.1" } }] };
     if (path.endsWith("/build")) return { data: null };
     if (path.endsWith("/appStoreVersionLocalizations")) return { data: Object.entries(page.words).map(([id, attributes]) => ({ id, attributes })) };
-    if (path.endsWith("/appStoreReviewDetail")) return { data: page.review && { id: "DETAIL", attributes: page.review } };
+    if (path.endsWith("/appStoreReviewDetail")) {
+      // Apple never shows the demo password again.
+      const { demoAccountPassword: _hidden, ...shown } = page.review ?? {};
+      return { data: page.review && { id: "DETAIL", attributes: shown } };
+    }
     if (/^\/v1\/appStoreVersions\/\w+$/.test(path)) return { data: { id: "V", attributes: page.version } };
     if (path.endsWith("/appInfos")) return { data: start.info === null ? [] : [{ id: "LIVE", attributes: { state: "READY_FOR_DISTRIBUTION" } }, { id: "INFO", attributes: { state: start.info ?? "PREPARE_FOR_SUBMISSION" } }] };
     if (path.endsWith("/appInfoLocalizations")) return { data: [{ id: "NAMES", attributes: page.app }] };
@@ -57,7 +62,7 @@ function appStore(start: { state?: string; info?: string | null; category?: stri
     if (path.endsWith("/appScreenshotSets")) return { data: sets };
     const set = /^\/v1\/appScreenshotSets\/(\w+)\/appScreenshots$/.exec(path)![1]!;
     reads += 1;
-    return { data: page.sets[set]!.map(({ id, fileName, checksum, state }) => ({ id, attributes: {
+    return { data: [...page.sets[set]!, ...lingering.splice(0)].map(({ id, fileName, checksum, state }) => ({ id, attributes: {
       fileName, sourceFileChecksum: checksum, assetDeliveryState: { state: id.startsWith("NEW") ? start.work?.(reads) ?? state : state, errors: state === "FAILED" ? [{ code: "BAD_SIZE" }, { description: "Too dark" }] : undefined }
     } })) };
   };
@@ -66,7 +71,9 @@ function appStore(start: { state?: string; info?: string | null; category?: stri
     const { attributes = {}, relationships = {}, id } = (body as { data: { attributes?: Row; relationships?: Row; id?: string } } | undefined)?.data ?? {};
     const [, , type, at] = path.split("/") as [string, string, string, string];
     const related = (name: string) => (relationships[name] as { data: { id: string } | null }).data?.id;
+    if (method === "DELETE" && start.lingers) lingering.push(...Object.values(page.sets).flat().filter((held) => held.id === at));
     if (method === "DELETE") for (const set of Object.keys(page.sets)) page.sets[set] = page.sets[set]!.filter((held) => held.id !== at);
+    if (method === "PATCH" && start.refuses?.(type, attributes)) throw new Error(start.refuses(type, attributes));
     if (method === "PATCH") {
       if (type === "appStoreVersionLocalizations") Object.assign(page.words[at]!, attributes);
       if (type === "appStoreVersions") Object.assign(page.version, attributes);
@@ -74,7 +81,7 @@ function appStore(start: { state?: string; info?: string | null; category?: stri
       if (type === "appStoreReviewDetails") Object.assign(page.review!, attributes);
       if (type === "ageRatingDeclarations") Object.assign(page.rating, attributes);
       if (type === "apps") page.rights = String(attributes.contentRightsDeclaration);
-      if (type === "appInfos") page.category = [related("primaryCategory"), related("secondaryCategory") ?? null];
+      if (type === "appInfos") page.category = [related("primaryCategory"), relationships.secondaryCategory ? related("secondaryCategory") : page.category[1]];
       if (type === "appScreenshots") for (const held of Object.values(page.sets).flat()) if (held.id === id) Object.assign(held, { checksum: attributes.sourceFileChecksum, state: "COMPLETE" });
       if (attributes.submitted) page.submitted = true;
     }
@@ -128,7 +135,7 @@ describe("a whole listing", () => {
   it("goes out with the version, only where it differs, and a second run changes nothing", async () => {
     const store = appStore();
     const release = await send(store, listing);
-    expect(release).toMatchObject({ state: "submitted", listingChanges: ["en-US: description", "copyright", "App Review details: demoAccountPassword, notes", "content rights", "en-US: subtitle", "categories", "age rating: gambling"] });
+    expect(release).toMatchObject({ state: "submitted", listingChanges: ["en-US: description", "copyright", "App Review details: notes", "content rights", "en-US: subtitle", "categories", "age rating: gambling"] });
     expect(release.summary).toContain("Its App Store page changes: en-US: description; copyright;");
     expect(JSON.stringify(release)).not.toContain("secret-word");
     expect(store.page).toMatchObject({
@@ -141,7 +148,7 @@ describe("a whole listing", () => {
 
   it("can be previewed without writing anything", async () => {
     const store = appStore({ state: "PREPARE_FOR_SUBMISSION", info: "WAITING_FOR_REVIEW" });
-    await expect(preview(store, listing)).resolves.toMatchObject({ version: "1.1", changes: expect.arrayContaining(["en-US: subtitle"]), summary: expect.stringMatching(/^Compared with 1\.1 .*en-US: description/) });
+    await expect(preview(store, listing)).resolves.toMatchObject({ version: "1.1", changes: expect.arrayContaining(["en-US: subtitle"]), summary: expect.stringMatching(/^Compared with 1\.1 .*en-US: description.*Apple can't take these .*: en-US: subtitle; categories; age rating: gambling\.$/) });
     expect(store.writes).toEqual([]);
     await expect(preview(appStore({ state: "WAITING_FOR_REVIEW" }), listing)).resolves.toMatchObject({ version: "1.1" });
     await expect(preview(store, listing, { platform: "MAC_OS" })).rejects.toThrow("no MAC_OS version yet");
@@ -150,6 +157,7 @@ describe("a whole listing", () => {
   it("leaves alone what the file doesn't mention, or what nobody asked it to send", async () => {
     const store = appStore();
     await expect(preview(store, {})).resolves.toMatchObject({ changes: [] });
+    await expect(preview(store, { localizations: { "en-US": { subtitle: "Only this" }, "fr-FR": {} } })).resolves.toMatchObject({ changes: ["en-US: subtitle"] });
     await releaseToAppStore(store.client, { bundleId: "app.example", platform: "IOS", ...listingWords({ ...listing, ageRating: undefined }) });
     expect(store.page).toMatchObject({ words: { "en-US": { description: "Old" } }, app: { subtitle: "Old subtitle" }, review: { notes: "Old notes" } });
   });
@@ -169,10 +177,21 @@ describe("a whole listing", () => {
     expect(store.page).toMatchObject({ words: { "en-US": { description: "For the version" } }, app: { subtitle: "Only this" } });
   });
 
-  it("can take the second category away", async () => {
+  it("changes the first category and leaves the second one alone when it isn't named", async () => {
     const store = appStore({ category: "LIFESTYLE" });
-    await send(store, { categories: { primary: "FOOD" } });
-    expect(store.page.category).toEqual(["FOOD", null]);
+    await send(store, { categories: { primary: "TRAVEL", secondary: null } });
+    expect(store.page.category).toEqual(["TRAVEL", "LIFESTYLE"]);
+    await expect(preview(store, { categories: { primary: "TRAVEL" } })).resolves.toMatchObject({ changes: [] });
+  });
+
+  it("sends the demo password every time, and keeps every App Review detail out of an error", async () => {
+    const review = { contactPhone: "+1 206 555 0100", demoAccountName: "cook", demoAccountPassword: "secret-word", contactFirstName: "" };
+    const store = appStore({ review: { contactPhone: "+1 206 555 0100", demoAccountName: "cook", contactFirstName: "" } });
+    await expect(send(store, { review })).resolves.not.toHaveProperty("listingChanges");
+    expect(store.page.review).toMatchObject({ demoAccountPassword: "secret-word" });
+    const picky = appStore({ refuses: (type, attributes) => (type === "appStoreReviewDetails" ? `'${String(attributes.contactPhone)}' and '${String(attributes.demoAccountPassword)}' are not valid` : undefined) });
+    await expect(send(picky, { review })).rejects.toThrow("'[contactPhone]' and '[demoAccountPassword]' are not valid");
+    expect(picky.page.submitted).toBe(false);
   });
 
   it("is held, with nothing written to the page, when Apple can't take all of it or it names a language the app lacks", async () => {
@@ -239,6 +258,24 @@ describe("a whole listing's screenshots", () => {
     await expect(send(appStore({ languages: ["fr-FR"] }), listing, { screenshots })).rejects.toThrow(/no en-US, the app's main language/);
   });
 
+  it("hold the version when they are no PNGs by name, or have a transparent color", async () => {
+    const see = Buffer.concat([one.subarray(0, 33), Buffer.from("....tRNS......"), one.subarray(33)]);
+    for (const [name, files, message] of [["jpg", { "1.png": one, "2.JPG": two }, "phone/2.JPG is not sent"], ["clear", { "1.png": see }, "phone/1.png can be see-through"]] as const) {
+      await expect(send(appStore(), listing, { screenshots: await folder(name, { phone: files }) })).rejects.toThrow(message);
+    }
+  });
+
+  it("hold the version while a set is half sent, also when the listing no longer has it", async () => {
+    let answers = 0;
+    const store = appStore({ uploads: () => { answers += 1; return answers <= 2 ? 200 : 503; } });
+    const screenshots = await folder("half", { phone: { "1.png": one, "2.png": two } });
+    await expect(send(store, listing, { screenshots })).rejects.toThrow("2.png could not be uploaded");
+    for (const undone of [{}, listing]) {
+      await expect(send(store, undone)).rejects.toThrow("Apple's PHONE set has 1 unfinished screenshots");
+    }
+    expect(store.page.submitted).toBe(false);
+  });
+
   it("hold the version when an upload fails or goes missing, and the next run finishes the job", async () => {
     const screenshots = await folder("retry", { phone: { "1.png": one, "2.png": two } });
     const shaky = appStore({ uploads: (attempt) => (attempt === 1 ? new Error("connection lost") : attempt === 2 ? 503 : 200) });
@@ -262,6 +299,9 @@ describe("a whole listing's screenshots", () => {
     const store = appStore({ sets: { PHONE: [shot("A", one, "FAILED")] }, work: () => "FAILED" });
     await expect(send(store, listing, { screenshots })).rejects.toThrow(/PHONE screenshots that were sent: it has 1 of 1 \(1\.png is FAILED\)/);
     expect(store.writes).toContain("DELETE /v1/appScreenshots/A");
+    // Apple can still list the refused picture for a moment after it was replaced.
+    const slow = appStore({ sets: { PHONE: [shot("A", one, "FAILED")] }, lingers: true });
+    await expect(send(slow, listing, { screenshots })).resolves.toMatchObject({ state: "submitted" });
   });
 });
 
@@ -277,6 +317,8 @@ describe("the listing commands", () => {
     });
     const common = ["--bundle-id", "app.example", "--listing", file];
     await cli(["store", "release", ...common]);
+    expect(await cli(["store", "release", "--bundle-id", "app.example", "--whole-listing"])).not.toBe(0);
+    expect(out.splice(1).join("")).toContain("There is no listing file to send");
     await cli(["store", "release", ...common, "--whole-listing", "--screenshots", root]);
     expect(await cli(["store", "preview-listing", ...common])).toBe(0);
     await cli(["store", "preview-listing", ...common, "--platform", "MAC_OS", "--screenshots", root]);

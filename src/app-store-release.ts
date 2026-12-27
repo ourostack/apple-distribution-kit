@@ -1,7 +1,7 @@
 import { AppStoreConnectError, createAppStoreConnectClient, loadAscAuth, type AppStoreConnectClient } from "./asc.js";
 import { DEFAULT_WHATS_NEW, sendWhatsNew, takenOutLine } from "./whats-new.js";
 import { declaredInWords, missingPrivacyAnswers } from "./privacy.js";
-import { planListing, wholeListing, type ListingPlan, type WholeListing } from "./listing.js";
+import { planListing, wholeListing, withoutReviewDetails, type ListingPlan, type WholeListing } from "./listing.js";
 import { repeatedOnAppStore } from "./screenshots.js";
 import { LIVE_STATES, REJECTED_STATES, RELEASING_STATES, type ReviewPlatform } from "./review.js";
 
@@ -228,7 +228,7 @@ async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise
     await client.request({ method: "POST", path: "/v1/appStoreVersionPhasedReleases", body: { data: { type: "appStoreVersionPhasedReleases", attributes: { phasedReleaseState: "INACTIVE" }, relationships: { appStoreVersion: ref("appStoreVersions", versionId) } } } });
   }
   const page = await applyListing(client, app, versionId, listing, input).catch((error: Error) => {
-    throw new Error(`${build.version} (${build.number}) was not sent, so that it doesn't go out with an old or half-changed listing: ${error.message}`);
+    throw new Error(`${build.version} (${build.number}) was not sent, so that it doesn't go out with an old or half-changed listing: ${withoutReviewDetails(error.message, listing.whole)}`);
   });
   // Apple refuses What's New on an app's first version, and requires it in every language after that. A language's
   // own notes for this version win, so a newer build's notes replace an older build's. Without them, what someone
@@ -350,7 +350,7 @@ async function itemsForVersion(client: AppStoreConnectClient, id: string, versio
 async function applyListing(client: AppStoreConnectClient, app: App, versionId: string, listing: ListingWords, input: ReleaseInput): Promise<ListingPlan> {
   const plan = await planListing(client, listingInput(app, versionId, listing, input));
   if (plan.locked.length > 0) {
-    throw new Error(`App Store Connect has no app information open for its new answers (${plan.locked.join("; ")}), because the app's other platform has a version with App Review. This works once that one is out.`);
+    throw new Error(`App Store Connect has no app information open for its new answers (${plan.locked.join("; ")}), because the app has a version with App Review, on this platform or another. This works once that one is out.`);
   }
   await plan.apply();
   return plan;
@@ -380,10 +380,11 @@ export async function previewListing(client: AppStoreConnectClient, input: Pick<
   // The version a new one would start from: one still open, then the newest that Apple has.
   const from = versions.find(({ state }) => EDITABLE.includes(state)) ?? [...versions].sort((a, b) => compareVersions(b.version, a.version))[0];
   if (!from) throw new Error(`The app has no ${input.platform} version yet, so there is nothing to compare the listing with.`);
-  const { changes, leftAlone } = await planListing(client, listingInput(app, from.id, input, input));
+  const { changes, leftAlone, locked } = await planListing(client, listingInput(app, from.id, input, input));
   return {
     version: from.version, changes, leftAlone,
-    summary: [`Compared with ${from.version} (${from.state}).`, ...(changes.length > 0 ? [] : ["Its App Store page is the same."]), ...pageLines({ changes, leftAlone })].join(" ")
+    summary: [`Compared with ${from.version} (${from.state}).`, ...(changes.length > 0 ? [] : ["Its App Store page is the same."]), ...pageLines({ changes, leftAlone }),
+      ...(locked.length > 0 ? [`Apple can't take these while a version of the app is with App Review: ${locked.join("; ")}.`] : [])].join(" ")
   };
 }
 

@@ -25,7 +25,7 @@ export interface WholeListing {
   languages: Readonly<Record<string, { version: JsonRecord; app: JsonRecord }>>;
   copyright?: string;
   review: JsonRecord;
-  categories?: { primary: string; secondary: string | null };
+  categories?: { primary: string; secondary?: string };
   contentRights?: string;
   /** Folders of PNGs, and the set each one fills in the app's main language. */
   pictures: Readonly<Record<string, { displayType: string; sizes?: readonly (readonly number[])[] }>>;
@@ -40,9 +40,16 @@ export function wholeListing(root: JsonRecord): WholeListing {
     review: said(record(root.review), REVIEW_FIELDS),
     pictures: record(root.screenshots) as WholeListing["pictures"],
     ...(typeof version.copyright === "string" ? { copyright: version.copyright } : {}),
-    ...(typeof categories.primary === "string" ? { categories: { primary: categories.primary, secondary: (categories.secondary ?? null) as string | null } } : {}),
+    ...(typeof categories.primary === "string" ? { categories: { primary: categories.primary, ...(typeof categories.secondary === "string" ? { secondary: categories.secondary } : {}) } } : {}),
     ...(typeof root.contentRightsDeclaration === "string" ? { contentRights: root.contentRightsDeclaration } : {})
   };
+}
+
+/** Apple's answer without the App Review details it may quote: the "stuck" issue that shows it can be public. */
+export function withoutReviewDetails(message: string, whole: WholeListing | undefined): string {
+  const { notes: _public, ...details } = whole?.review ?? {};
+  return Object.entries(details).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== "")
+    .sort(([, a], [, b]) => b.length - a.length).reduce((text, [name, value]) => text.replaceAll(value, `[${name}]`), message);
 }
 
 export interface ListingInput {
@@ -71,19 +78,18 @@ export interface ListingPlan {
 
 export async function planListing(client: AppStoreConnectClient, input: ListingInput): Promise<ListingPlan> {
   const { app, versionId, whole } = input;
-  const steps: { change: string; apply: () => Promise<unknown> }[] = [];
+  const steps: { change: string | undefined; apply: () => Promise<unknown> }[] = [];
   const locked: string[] = [];
-  const add = (change: string, apply: () => Promise<unknown>) => steps.push({ change, apply });
-  const patch = (type: string, id: unknown, attributes: JsonRecord, relationships?: JsonRecord) =>
-    client.request({ method: "PATCH", path: `/v1/${type}/${String(id)}`, body: { data: { type, id, attributes, ...(relationships ? { relationships } : {}) } } });
+  const add = (change: string | undefined, apply: () => Promise<unknown>) => steps.push({ change, apply });
+  const patch = (type: string, id: unknown, attributes: JsonRecord) =>
+    client.request({ method: "PATCH", path: `/v1/${type}/${String(id)}`, body: { data: { type, id, attributes } } });
 
   const sets = await planPictures(input);
   const words = list(await client.get(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations`, { limit: "50" }));
   const languages = { ...whole?.languages };
   const main = String(app.language);
   if (input.description !== undefined && words.some((row) => attributes(row).locale === main)) {
-    const { app: names = {}, version = {} } = languages[main] ?? {};
-    languages[main] = { app: names, version: { description: input.description, ...version } };
+    languages[main] = { app: languages[main]?.app ?? {}, version: { description: input.description, ...languages[main]?.version } };
   }
   const compare = (rows: JsonRecord[], type: string, part: "version" | "app", changed: (change: string) => void) => {
     for (const [language, fields] of Object.entries(languages)) {
@@ -106,9 +112,12 @@ export async function planListing(client: AppStoreConnectClient, input: ListingI
   }
   if (whole && Object.keys(whole.review).length > 0) {
     const { data } = (await client.get(`/v1/appStoreVersions/${versionId}/appStoreReviewDetail`)) as { data: JsonRecord | null };
-    const different = differing(whole.review, attributes(data ?? undefined));
+    const held = attributes(data ?? undefined);
+    const different = differing(whole.review, held);
     if (Object.keys(different).length > 0) {
-      add(`App Review details: ${Object.keys(different).join(", ")}`, () => data ? patch("appStoreReviewDetails", data.id, different) : client.request({
+      // Apple doesn't show the demo password again, so it is always sent, and says nothing about a change.
+      const seen = Object.keys(different).filter((name) => name !== "demoAccountPassword" || name in held);
+      add(seen.length > 0 ? `App Review details: ${seen.join(", ")}` : undefined, () => data ? patch("appStoreReviewDetails", data.id, different) : client.request({
         method: "POST", path: "/v1/appStoreReviewDetails",
         body: { data: { type: "appStoreReviewDetails", attributes: different, relationships: { appStoreVersion: to("appStoreVersions", versionId) } } }
       }));
@@ -125,11 +134,12 @@ export async function planListing(client: AppStoreConnectClient, input: ListingI
     const shared = (change: string) => { if (!open) locked.push(change); };
     if (named) compare(list(await client.get(`/v1/appInfos/${id}/appInfoLocalizations`, { limit: "50" })), "appInfoLocalizations", "app", shared);
     if (whole?.categories) {
-      const category = async (which: string) => ((await client.get(`/v1/appInfos/${id}/${which}Category`)) as { data: { id: string } | null }).data?.id ?? null;
+      const category = async (which: string) => ((await client.get(`/v1/appInfos/${id}/${which}Category`)) as { data: { id: string } | null }).data?.id;
       const { primary, secondary } = whole.categories;
-      if ((await category("primary")) !== primary || (await category("secondary")) !== secondary) {
+      if ((await category("primary")) !== primary || (secondary !== undefined && (await category("secondary")) !== secondary)) {
         shared("categories");
-        add("categories", () => patch("appInfos", id, {}, { primaryCategory: to("appCategories", primary), secondaryCategory: secondary === null ? { data: null } : to("appCategories", secondary) }));
+        const relationships = { primaryCategory: to("appCategories", primary), ...(secondary !== undefined ? { secondaryCategory: to("appCategories", secondary) } : {}) };
+        add("categories", () => client.request({ method: "PATCH", path: `/v1/appInfos/${id}`, body: { data: { type: "appInfos", id, relationships } } }));
       }
     }
     if (input.ageRating) {
@@ -144,10 +154,16 @@ export async function planListing(client: AppStoreConnectClient, input: ListingI
   }
 
   const mainWords = words.find((row) => attributes(row).locale === main);
+  if (sets.wanted.length > 0 && !mainWords) throw new Error(`The version has no ${main}, the app's main language, to put screenshots in.`);
+  const heldSets = whole && mainWords ? list(await client.get(`/v1/appStoreVersionLocalizations/${String(mainWords.id)}/appScreenshotSets`, { limit: "50" })) : [];
+  const typeOf = (row: JsonRecord) => String(attributes(row).screenshotDisplayType);
+  // An upload that stopped half way leaves a set that nothing here would finish once the listing no longer has its pictures.
+  for (const row of heldSets.filter((held) => !sets.wanted.some((set) => set.displayType === typeOf(held)))) {
+    const unfinished = (await screenshots(client, String(row.id))).filter((shot) => state(shot) !== "COMPLETE").length;
+    if (unfinished > 0) throw new Error(`Apple's ${typeOf(row)} set has ${unfinished} unfinished screenshots, and there are none here to put in their place. Give the listing pictures for that set, or delete the set in App Store Connect.`);
+  }
   for (const set of sets.wanted) {
-    if (!mainWords) throw new Error(`The version has no ${main}, the app's main language, to put screenshots in.`);
-    const held = list(await client.get(`/v1/appStoreVersionLocalizations/${String(mainWords.id)}/appScreenshotSets`, { limit: "50" }))
-      .find((row) => attributes(row).screenshotDisplayType === set.displayType);
+    const held = heldSets.find((row) => typeOf(row) === set.displayType);
     if (held) set.id = String(held.id);
     const shots = held ? await screenshots(client, set.id!) : [];
     if (pictureProblem(set, shots) === undefined) continue;
@@ -156,13 +172,13 @@ export async function planListing(client: AppStoreConnectClient, input: ListingI
       add(`${set.displayType}: ${set.files.length} screenshots, which Apple is still working on`, async () => sets.waiting.push(set));
     } else {
       add(`${set.displayType}: ${set.files.length} screenshots in place of ${shots.length}`, async () => {
-        await replacePictures(client, input, String(mainWords.id), set, shots);
+        await replacePictures(client, input, String(mainWords!.id), set, shots);
         sets.waiting.push(set);
       });
     }
   }
   return {
-    changes: steps.map(({ change }) => change), locked, leftAlone: sets.leftAlone,
+    changes: steps.flatMap(({ change }) => change ?? []), locked, leftAlone: sets.leftAlone,
     apply: async () => {
       for (const { apply } of steps) await apply();
       await waitForPictures(client, sets.waiting, input.sleep);
@@ -171,7 +187,7 @@ export async function planListing(client: AppStoreConnectClient, input: ListingI
 }
 
 interface Picture { name: string; png: Buffer; checksum: string }
-interface PictureSet { displayType: string; files: Picture[]; id?: string }
+interface PictureSet { displayType: string; files: Picture[]; id?: string; deleted?: unknown[] }
 
 /** Reads the pictures on disk, and refuses any that Apple would, before anything of Apple's is taken away. */
 async function planPictures({ whole, screenshots: root }: ListingInput): Promise<{ wanted: PictureSet[]; leftAlone: string[]; waiting: PictureSet[] }> {
@@ -180,11 +196,13 @@ async function planPictures({ whole, screenshots: root }: ListingInput): Promise
   if (root !== undefined && !existsSync(root)) throw new Error(`There is no folder of screenshots at ${root}. The step that makes it may have failed; see the run.`);
   for (const [folder, { displayType, sizes }] of Object.entries(whole?.pictures ?? {})) {
     const path = root === undefined ? undefined : join(root, folder);
-    const names = path !== undefined && existsSync(path) ? (await readdir(path)).filter((name) => name.endsWith(".png")).sort() : [];
+    const names = path !== undefined && existsSync(path) ? (await readdir(path)).filter((name) => /\.(png|jpe?g)$/i.test(name)).sort() : [];
     if (names.length === 0) {
       leftAlone.push(displayType);
       continue;
     }
+    const other = names.find((name) => !name.endsWith(".png"));
+    if (other) throw new Error(`${folder}/${other} is not sent, because screenshots here are PNGs with a name that ends in .png.`);
     if (names.length > MOST_PICTURES) throw new Error(`${folder} has ${names.length} screenshots, and Apple takes ${MOST_PICTURES}.`);
     const files = await Promise.all(names.map(async (name) => {
       const png = await readFile(join(path!, name));
@@ -193,7 +211,7 @@ async function planPictures({ whole, screenshots: root }: ListingInput): Promise
     for (const { name, png } of files) {
       const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
       if (sizes && !sizes.some((size) => size[0] === width && size[1] === height)) throw new Error(`${folder}/${name} is ${width}x${height}, and the listing allows ${sizes.map((size) => size.join("x")).join(", ")}.`);
-      if ([4, 6].includes(png[25]!)) throw new Error(`${folder}/${name} can be see-through (it has an alpha channel), which Apple refuses.`);
+      if ([4, 6].includes(png[25]!) || png.subarray(0, png.indexOf("IDAT")).includes("tRNS")) throw new Error(`${folder}/${name} can be see-through (it has an alpha channel or a transparent color), which Apple refuses.`);
     }
     const repeats = repeatedScreenshots(files);
     if (repeats.length > 0) throw new Error(`${folder} shows the same picture twice: ${repeats.join("; ")}. Replace or remove one of each pair.`);
@@ -202,20 +220,29 @@ async function planPictures({ whole, screenshots: root }: ListingInput): Promise
   return { wanted, leftAlone, waiting: [] };
 }
 
-/** Apple's set holds 10 at most, so the old pictures go first. A run that stops here is finished by the next one. */
+/**
+ * Apple's set holds 10 at most, so the old pictures go first. Every new one gets its place before any is uploaded, so a run
+ * that stops here leaves unfinished pictures that the next run sees, and either finishes or refuses to send.
+ */
 async function replacePictures(client: AppStoreConnectClient, { fetchPublic = fetch, sleep }: ListingInput, localizationId: string, set: PictureSet, old: readonly JsonRecord[]): Promise<void> {
-  for (const { id } of old) await client.request({ method: "DELETE", path: `/v1/appScreenshots/${String(id)}` });
+  set.deleted = old.map(({ id }) => id);
+  for (const id of set.deleted) await client.request({ method: "DELETE", path: `/v1/appScreenshots/${String(id)}` });
   set.id ??= ((await client.request({
     method: "POST", path: "/v1/appScreenshotSets",
     body: { data: { type: "appScreenshotSets", attributes: { screenshotDisplayType: set.displayType }, relationships: { appStoreVersionLocalization: to("appStoreVersionLocalizations", localizationId) } } }
   })) as { data: { id: string } }).data.id;
-  for (const { name, png, checksum: sourceFileChecksum } of set.files) {
+  const places: { id: string; attributes: { uploadOperations: UploadOperation[] } }[] = [];
+  for (const { name, png } of set.files) {
     const { data } = (await client.request({
       method: "POST", path: "/v1/appScreenshots",
       body: { data: { type: "appScreenshots", attributes: { fileName: name, fileSize: png.length }, relationships: { appScreenshotSet: to("appScreenshotSets", set.id) } } }
-    })) as { data: { id: string; attributes: { uploadOperations: UploadOperation[] } } };
-    for (const operation of data.attributes.uploadOperations) await upload(name, png, operation, fetchPublic, sleep);
-    await client.request({ method: "PATCH", path: `/v1/appScreenshots/${data.id}`, body: { data: { type: "appScreenshots", id: data.id, attributes: { uploaded: true, sourceFileChecksum } } } });
+    })) as { data: (typeof places)[number] };
+    places.push(data);
+  }
+  for (const [index, { id, attributes: { uploadOperations } }] of places.entries()) {
+    const { name, png, checksum: sourceFileChecksum } = set.files[index]!;
+    for (const operation of uploadOperations) await upload(name, png, operation, fetchPublic, sleep);
+    await client.request({ method: "PATCH", path: `/v1/appScreenshots/${id}`, body: { data: { type: "appScreenshots", id, attributes: { uploaded: true, sourceFileChecksum } } } });
   }
 }
 
@@ -238,9 +265,8 @@ async function waitForPictures(client: AppStoreConnectClient, sets: readonly Pic
       const shots = await screenshots(client, set.id!);
       const problem = pictureProblem(set, shots);
       if (problem === undefined) break;
-      const ours = new Set(set.files.map((file) => file.checksum));
-      // Refused is final. A deleted picture can still be listed for a moment, and doesn't count.
-      const refused = shots.some((shot) => state(shot) === "FAILED" && ours.has(checksum(shot)));
+      // Refused is final. A picture that was just deleted can still be listed for a moment, and doesn't count.
+      const refused = shots.some((shot) => state(shot) === "FAILED" && !set.deleted?.includes(shot.id));
       if (refused || check === PICTURE_CHECKS) throw new Error(`Apple doesn't hold the ${set.displayType} screenshots that were sent: ${problem}.`);
       await sleep(10_000);
     }
