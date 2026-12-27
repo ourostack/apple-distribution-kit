@@ -102,7 +102,7 @@ App Review rejected this version. App Store releases wait until this issue is cl
 2. Fix it, in the app or in its listing file, or reply to Apple there if that is all it needs. Correct the description and the age rating in the listing file: what it has replaces App Store Connect's.$privacy
 3. Close this issue, in one of two ways:
    - Put \"Fixes #\" and this issue's number in the pull request with the fix. The first TestFlight build that contains it is sent.
-   - Close it by hand, and the newest build is sent within the hour. Do this when the fix is already on TestFlight, or needs no new build."
+   - Close it by hand, and the newest build is sent within the hour. Do this when the fix is already on TestFlight, or needs no new build. If this app takes its listing file from the build's own commit, a listing fix needs a new build, so use the first way."
     elif [[ "$(jq -r .state <<< "$issue")" == CLOSED ]]; then
       fix="$(closing_commit "$(jq -r .number <<< "$issue")")"
       fixed_builds="$all_builds"
