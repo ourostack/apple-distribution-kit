@@ -157,6 +157,7 @@ describe("a whole listing", () => {
   it("leaves alone what the file doesn't mention, or what nobody asked it to send", async () => {
     const store = appStore();
     await expect(preview(store, {})).resolves.toMatchObject({ changes: [] });
+    await expect(preview(store, { review: { notes: "Old notes" } })).resolves.toMatchObject({ changes: [] });
     await expect(preview(store, { localizations: { "en-US": { subtitle: "Only this" }, "fr-FR": {} } })).resolves.toMatchObject({ changes: ["en-US: subtitle"] });
     await releaseToAppStore(store.client, { bundleId: "app.example", platform: "IOS", ...listingWords({ ...listing, ageRating: undefined }) });
     expect(store.page).toMatchObject({ words: { "en-US": { description: "Old" } }, app: { subtitle: "Old subtitle" }, review: { notes: "Old notes" } });

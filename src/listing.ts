@@ -116,7 +116,7 @@ export async function planListing(client: AppStoreConnectClient, input: ListingI
     const different = differing(whole.review, held);
     if (Object.keys(different).length > 0) {
       // Apple doesn't show the demo password again, so it is always sent, and says nothing about a change.
-      const seen = Object.keys(different).filter((name) => name !== "demoAccountPassword" || name in held);
+      const seen = Object.keys(different).filter((name) => name !== "demoAccountPassword" || typeof held[name] === "string");
       add(seen.length > 0 ? `App Review details: ${seen.join(", ")}` : undefined, () => data ? patch("appStoreReviewDetails", data.id, different) : client.request({
         method: "POST", path: "/v1/appStoreReviewDetails",
         body: { data: { type: "appStoreReviewDetails", attributes: different, relationships: { appStoreVersion: to("appStoreVersions", versionId) } } }
