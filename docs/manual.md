@@ -271,7 +271,6 @@ The workflow in "Every green change reaches testers" does the first two. An app 
 
 Then add `.github/workflows/app-store.yml`. It can be there from the start: it sends nothing until Apple has approved a first version, but it needs the app's record and the key.
 
-
 ```yaml
 name: App Store
 on:
