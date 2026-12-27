@@ -80,7 +80,7 @@ describe("an iPhone build goes up only after Ouro Feel passed on its commit", ()
     expect(refused).toMatchObject({ sent: false, said: expect.stringContaining("feel_not_run") });
     expect(refused.code).not.toBe(0);
     expect(await upload(machine([DUO]), "altool-upload", "ios")).toMatchObject({ code: 0, sent: true });
-    const retried = await upload(machine([["A on iPhone Duo", "failure", "2026-12-26T17:00:00Z"], DUO]), "altool-upload", "ios");
+    const retried = await upload(machine([["Poopalz on iPhone Duo", "failure", "2026-12-26T17:00:00Z"], DUO]), "altool-upload", "ios");
     expect(retried).toMatchObject({ code: 0, sent: true, said: expect.stringContaining("Warning: Ouro Feel failed") });
     expect(await upload(machine([]), "altool-validate", "ios")).toMatchObject({ sent: true });
     expect(await upload(machine([]), "altool-upload", "macos")).toMatchObject({ sent: true });
