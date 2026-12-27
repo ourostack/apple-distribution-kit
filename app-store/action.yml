@@ -7,6 +7,9 @@ inputs:
   bundle-id: { description: "The app's bundle id", required: true }
   platforms: { description: "IOS, MAC_OS, or both with a space between", default: IOS }
   listing: { description: "The listing file, read from the commit of the build being sent. For the version its version.versionString names, each language's localizations.<language>.whatsNew becomes that language's What's New, and version.whatsNew fills a language that has none. version.description and ageRating go with every build. version.phasedRelease: true releases in phases", default: distribution/app-store.json }
+  whole-listing: { description: "true sends everything else the listing file says about the app's page too, where it differs from Apple's: each language's description, keywords, promotional text, links, name and subtitle, the App Review details, the categories and the screenshots", default: "false" }
+  screenshots: { description: "With whole-listing: the folder of screenshots. It holds the folders that the listing's screenshots name. A set with no pictures here keeps Apple's", default: "" }
+  preview: { description: "true sends nothing, and says what whole-listing would change on the app's page", default: "false" }
   build-tags: { description: "How the TestFlight workflow tags a published commit, up to the build number. Only builds tagged on main go public", default: testflight/ }
   key-id: { description: "App Store Connect API key id", required: true }
   issuer-id: { description: "App Store Connect API issuer id", required: true }
@@ -30,6 +33,9 @@ runs:
         BUNDLE_ID: ${{ inputs.bundle-id }}
         PLATFORMS: ${{ inputs.platforms }}
         LISTING: ${{ inputs.listing }}
+        WHOLE_LISTING: ${{ inputs.whole-listing }}
+        SCREENSHOTS: ${{ inputs.screenshots }}
+        PREVIEW: ${{ inputs.preview }}
         BUILD_TAGS: ${{ inputs.build-tags }}
         MAIN: origin/${{ github.event.repository.default_branch }}
         GH_TOKEN: ${{ inputs.github-token }}

@@ -15,6 +15,19 @@ printf '%s' "$ASC_KEY_BASE64" | base64 --decode > "$dir/key.p8"
 jq -n --arg key "$ASC_KEY_ID" --arg issuer "$ASC_ISSUER_ID" --arg path "$dir/key.p8" \
   '{keyId: $key, issuerId: $issuer, privateKeyPath: $path}' > "$dir/config.json"
 
+# shellcheck disable=SC2206 # KIT is "node <path>"
+kit=($KIT)
+page=()
+[[ -z "${SCREENSHOTS:-}" ]] || page=(--screenshots "$SCREENSHOTS")
+if [[ "${PREVIEW:-false}" == true ]]; then
+  for platform in $PLATFORMS; do
+    said="$("${kit[@]}" store preview-listing --bundle-id "$BUNDLE_ID" --platform "$platform" --listing "$LISTING" ${page[@]+"${page[@]}"} --config "$dir/config.json")"
+    echo "$platform: $said" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  done
+  exit 0
+fi
+[[ "${WHOLE_LISTING:-false}" != true ]] || page+=(--whole-listing)
+
 # tagged [GIT-TAG-FLAG...]: the build numbers tagged on main, with commas between.
 tagged() {
   git tag --merged "$MAIN" "$@" --list "$BUILD_TAGS*" | while IFS= read -r tag; do
@@ -40,11 +53,9 @@ done
 # 0 is no build's number: with no tag, the kit still sees to a version already with Apple, and sends nothing.
 all_builds="${all_builds:-0}"
 
-# shellcheck disable=SC2206 # KIT is "node <path>"
-kit=($KIT)
 release() { # release PLATFORM BUILDS [FLAG...]
   "${kit[@]}" store release --bundle-id "$BUNDLE_ID" --platform "$1" --builds "$2" --why "$WHY" --config "$dir/config.json" \
-    ${listing_file:+--listing "$listing_file"} --privacy-manifests "$manifests" "${@:3}" --json
+    ${listing_file:+--listing "$listing_file"} ${page[@]+"${page[@]}"} --privacy-manifests "$manifests" "${@:3}" --json
 }
 field() { jq -r ".result.$1 // \"\"" <<< "$answer"; }
 # The commit that closed an issue, nothing when it was closed by hand, or "unknown" when GitHub won't say which commit.
@@ -114,7 +125,7 @@ App Review rejected this version. App Store releases wait until this issue is cl
   if [[ "$ok" == true && "$(field state)" != needs-build ]]; then
     # Notes that reach nobody are a mistake someone wants to hear about, so say it where the run's page shows it.
     echo "$platform: $(field summary)" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-    [[ -z "$(field 'plainWhatsNew[0]')$(field 'takenOut[0]')$(field notGivenToTesters)" ]] || echo "::warning::$platform: $(field summary)"
+    [[ -z "$(field 'plainWhatsNew[0]')$(field 'takenOut[0]')$(field notGivenToTesters)$(field 'picturesLeftAlone[0]')" ]] || echo "::warning::$platform: $(field summary)"
     [[ -z "$stuck_number" ]] || gh issue close "$stuck_number" -R "$GITHUB_REPOSITORY" --comment "It works again: $(field summary)"
     continue
   fi

@@ -17,6 +17,8 @@ const retries = flag("number", "How many times to retry a failed App Store Conne
 const keychain = flag("string", "The keychain path.", { required: true });
 const mode = (values: readonly string[]) => flag("enum", `${values.join(" or ")}.`, { values: [...values] });
 
+const screenshots = flag("string", "The folder of screenshots for a whole listing. It holds the folders the listing's screenshots name, each with the PNGs of one set in the order of their names. A set with no pictures here keeps Apple's.");
+
 const declared = [
   defineCommand({
     name: "manifest validate",
@@ -47,6 +49,8 @@ const declared = [
       "bundle-id": flag("string", "The app's bundle id.", { required: true }),
       platform: flag("enum", "IOS or MAC_OS. Defaults to IOS.", { values: ["IOS", "MAC_OS"] }),
       listing: flag("string", "The listing file. It gives What's New (each language's own localizations.<language>.whatsNew, else version.whatsNew) for the version its version.versionString names, version.phasedRelease, version.description and ageRating. Without notes, What's New is a plain line."),
+      "whole-listing": flag("boolean", "Send everything else the listing says too, and only what differs: each language's words, name and links, the App Review details, the categories and the screenshots. If Apple can't take it, nothing is sent and the error says why."),
+      screenshots,
       "build-listings": flag("string", "A folder with the listing file as it was in each build's own commit, named <build number>.json. The build being sent uses its own in place of --listing, so its What's New never names a fix it doesn't have."),
       "privacy-manifests": flag("string", "A folder with the privacy manifests in each build's own commit, named <build number>.xcprivacy. An update that collects data the app's App Privacy answers don't cover is kept back, and the error names it. The answers are read from the app's public App Store page."),
       first: flag("boolean", "Also submit an app Apple has never approved."),
@@ -56,7 +60,21 @@ const declared = [
       "review-notes": flag("string", "A text file that replaces the notes App Review reads, such as the answers it asked for. Without it the notes stay as they are."),
       config,
     },
-    output: "{ ok, result: { state, summary, version, build, plainWhatsNew, takenOut, notGivenToTesters, privacyToCheck } }",
+    output: "{ ok, result: { state, summary, version, build, plainWhatsNew, takenOut, listingChanges, picturesLeftAlone, notGivenToTesters, privacyToCheck } }",
+  }),
+  defineCommand({
+    name: "store preview-listing",
+    summary: "Say what store release --whole-listing would change on the app's App Store page. It compares the listing with the version a new one starts from, and changes nothing.",
+    effect: "private",
+    readOnly: true,
+    flags: {
+      "bundle-id": flag("string", "The app's bundle id.", { required: true }),
+      platform: flag("enum", "IOS or MAC_OS. Defaults to IOS.", { values: ["IOS", "MAC_OS"] }),
+      listing: flag("string", "The listing file.", { required: true }),
+      screenshots,
+      config,
+    },
+    output: "{ ok, result: { summary, version, changes, leftAlone } }",
   }),
   defineCommand({
     name: "store next-version",
@@ -353,7 +371,7 @@ export const cli = defineCli({
     developer: "Apple Developer portal: session, keys and Services IDs (status, keys, services)",
     review: "App Review: state of each version (status), the Guideline 4.8 login check (login-services), and repeated pictures (screenshots)",
     signing: "Long-lived CI signing: certificate, keychain, profiles, and certificate revocation",
-    store: "The App Store: send the newest build to review (release), pick its version number (next-version), check readiness (review-plan)",
+    store: "The App Store: send the newest build to review (release), pick its version number (next-version), see what it would change on the app's page (preview-listing), check readiness (review-plan)",
     testflight: "TestFlight: plan and publish builds to beta groups",
     xcode: "Apple toolchain commands, behind an explicit mode gate",
   },

@@ -218,7 +218,7 @@ describe("releaseToAppStore", () => {
     const store = (): Store => ({ versions: [live], builds: [newer], rating: { gambling: false }, ratingState: "WAITING_FOR_REVIEW" });
     await expect(run(fakeStore(store()), { ageRating: { gambling: false } })).resolves.toMatchObject({ state: "submitted" });
     const changed = fakeStore(store());
-    await expect(run(changed, { ageRating: { gambling: true } })).rejects.toThrow(/new answers \(gambling\)/);
+    await expect(run(changed, { ageRating: { gambling: true } })).rejects.toThrow(/new answers \(age rating: gambling\)/);
     const none = fakeStore({ versions: [live], builds: [newer] });
     await expect(run(none, { ageRating: { gambling: false } })).rejects.toThrow(/returned no app information/);
     expect([...changed.writes, ...none.writes].join()).not.toContain("reviewSubmissions");
