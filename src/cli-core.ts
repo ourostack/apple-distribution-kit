@@ -7,7 +7,7 @@ import { createPlan, type PlanMode } from "./plan.js";
 import { planStoreSubmission } from "./store.js";
 import { ascBaseUrl, getAppStoreConnect, smokeAppStoreConnect } from "./asc.js";
 import { readReviewStatusFromConfig, REVIEW_PLATFORMS, reviewTransition, type ReviewPlatform } from "./review.js";
-import { listingWords, readNextVersionFromConfig, releaseToAppStoreFromConfig } from "./app-store-release.js";
+import { listingWords, previewListingFromConfig, readNextVersionFromConfig, releaseToAppStoreFromConfig } from "./app-store-release.js";
 import { redactSecrets } from "./redaction.js";
 import { checkLoginServices, collectLoginServiceSources } from "./login-services.js";
 import { repeatedScreenshots, screenshotFolders } from "./screenshots.js";
@@ -46,6 +46,7 @@ export interface CliDependencies {
   readReviewStatus?: typeof readReviewStatusFromConfig;
   releaseToAppStore?: typeof releaseToAppStoreFromConfig;
   readNextVersion?: typeof readNextVersionFromConfig;
+  previewListing?: typeof previewListingFromConfig;
   executeXcodeCommand?: (argv: string[]) => Promise<RawCommandResult>;
   publishTestFlightRequests?: typeof publishTestFlightRequests;
   signing?: Partial<SigningCliDependencies>;
@@ -144,7 +145,8 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
       return storeCommand(io, json, args, async (common) => {
         const listing = optionValue(args, "--listing");
         const own = optionValue(args, "--build-listings");
-        const read = (file: string) => listingWords(JSON.parse(readFileSync(file, "utf8")));
+        const read = (file: string) => listingWords(JSON.parse(readFileSync(file, "utf8")), args.includes("--whole-listing"));
+        const screenshots = optionValue(args, "--screenshots");
         const manifests = optionValue(args, "--privacy-manifests");
         const builds = optionValue(args, "--builds");
         const notes = optionValue(args, "--review-notes");
@@ -156,9 +158,22 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
           replaceWaiting: args.includes("--replace-waiting"),
           ...(builds !== undefined ? { builds: builds.split(",") } : {}),
           ...(notes !== undefined ? { reviewNotes: readFileSync(notes, "utf8").trim() } : {}),
+          ...(screenshots !== undefined ? { screenshots } : {}),
           ...(listing ? read(listing) : {}),
           ...(own ? { listingOf: (build: string) => (existsSync(join(own, `${build}.json`)) ? read(join(own, `${build}.json`)) : undefined) } : {}),
           ...(manifests ? { privacyManifestsOf: (build: string) => readFileSync(join(manifests, `${build}.xcprivacy`), "utf8") } : {})
+        });
+        return { result, line: result.summary };
+      });
+    }
+    if (command === "store" && subcommand === "preview-listing") {
+      return storeCommand(io, json, args, async (common) => {
+        const screenshots = optionValue(args, "--screenshots");
+        const result = await (dependencies.previewListing ?? previewListingFromConfig)({
+          ...common,
+          platform: (optionValue(args, "--platform") ?? "IOS") as ReviewPlatform,
+          ...(screenshots !== undefined ? { screenshots } : {}),
+          ...listingWords(JSON.parse(readFileSync(optionValue(args, "--listing")!, "utf8")), true)
         });
         return { result, line: result.summary };
       });
