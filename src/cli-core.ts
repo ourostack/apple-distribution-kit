@@ -7,7 +7,7 @@ import { createPlan, type PlanMode } from "./plan.js";
 import { planStoreSubmission } from "./store.js";
 import { ascBaseUrl, getAppStoreConnect, smokeAppStoreConnect } from "./asc.js";
 import { readReviewStatusFromConfig, REVIEW_PLATFORMS, reviewTransition, type ReviewPlatform } from "./review.js";
-import { listingWords, readNextVersionFromConfig, releaseToAppStoreFromConfig } from "./app-store-release.js";
+import { listingWords, previewListingFromConfig, readNextVersionFromConfig, releaseToAppStoreFromConfig } from "./app-store-release.js";
 import { redactSecrets } from "./redaction.js";
 import { checkLoginServices, collectLoginServiceSources } from "./login-services.js";
 import { repeatedScreenshots, screenshotFolders } from "./screenshots.js";
@@ -46,6 +46,7 @@ export interface CliDependencies {
   readReviewStatus?: typeof readReviewStatusFromConfig;
   releaseToAppStore?: typeof releaseToAppStoreFromConfig;
   readNextVersion?: typeof readNextVersionFromConfig;
+  previewListing?: typeof previewListingFromConfig;
   executeXcodeCommand?: (argv: string[]) => Promise<RawCommandResult>;
   publishTestFlightRequests?: typeof publishTestFlightRequests;
   signing?: Partial<SigningCliDependencies>;
@@ -144,7 +145,10 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
       return storeCommand(io, json, args, async (common) => {
         const listing = optionValue(args, "--listing");
         const own = optionValue(args, "--build-listings");
-        const read = (file: string) => listingWords(JSON.parse(readFileSync(file, "utf8")));
+        const whole = args.includes("--whole-listing");
+        if (whole && !listing) throw new Error("There is no listing file to send. Pass --listing with the app's listing file; the app-store action leaves it out when the file isn't there.");
+        const read = (file: string) => listingWords(readListing(file), whole);
+        const screenshots = optionValue(args, "--screenshots");
         const manifests = optionValue(args, "--privacy-manifests");
         const builds = optionValue(args, "--builds");
         const notes = optionValue(args, "--review-notes");
@@ -156,9 +160,22 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
           replaceWaiting: args.includes("--replace-waiting"),
           ...(builds !== undefined ? { builds: builds.split(",") } : {}),
           ...(notes !== undefined ? { reviewNotes: readFileSync(notes, "utf8").trim() } : {}),
+          ...(screenshots !== undefined ? { screenshots } : {}),
           ...(listing ? read(listing) : {}),
           ...(own ? { listingOf: (build: string) => (existsSync(join(own, `${build}.json`)) ? read(join(own, `${build}.json`)) : undefined) } : {}),
           ...(manifests ? { privacyManifestsOf: (build: string) => readFileSync(join(manifests, `${build}.xcprivacy`), "utf8") } : {})
+        });
+        return { result, line: result.summary };
+      });
+    }
+    if (command === "store" && subcommand === "preview-listing") {
+      return storeCommand(io, json, args, async (common) => {
+        const screenshots = optionValue(args, "--screenshots");
+        const result = await (dependencies.previewListing ?? previewListingFromConfig)({
+          ...common,
+          platform: (optionValue(args, "--platform") ?? "IOS") as ReviewPlatform,
+          ...(screenshots !== undefined ? { screenshots } : {}),
+          ...listingWords(readListing(optionValue(args, "--listing")!), true)
         });
         return { result, line: result.summary };
       });
@@ -863,4 +880,14 @@ function requireOptions<T>(
     values[name] = value;
   }
   return build(values);
+}
+
+/** Node's own message quotes the text around the mistake, which can be the demo password. */
+function readListing(file: string): Parameters<typeof listingWords>[0] {
+  const text = readFileSync(file, "utf8");
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`The listing file ${file} is not valid JSON.`);
+  }
 }
