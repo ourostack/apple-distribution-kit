@@ -245,7 +245,7 @@ jobs:
 
 - **Which commit goes out:** main's newest that passed every workflow in `checks`, when something in `app` changed since the last build. The Ouro Feel tests then run on that exact commit, on a folded iPhone Duo, before it is built.
 - **Signing** needs no certificate or profile of yours: Apple signs with the team's cloud-managed certificate. The app's entitlements go along, and so do its extensions' own. The run fails if signing made a certificate.
-- **Testers** get no notification for each build. TestFlight shows them the newest.
+- **Testers** get no notification for each build. TestFlight shows them the newest. What they read under What to Test is `distribution/what-to-test.txt`, sent with every build in the app's main language. Say what to try, and leave the build number out, because it goes with the next ones too.
 - **A failure** is tried once more within the hour, and then waits for the next change to the app. Running the workflow by hand tries it again.
 - **To hold builds on purpose**, put the reason in `distribution/testflight-held.txt`. Delete the file to go on.
 - **To try a change to signing** in a pull request, call the workflow with `send: false`. It signs that commit as a release does and sends nothing. The app needs its App Store Connect record for that too.
