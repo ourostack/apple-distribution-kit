@@ -277,6 +277,8 @@ Do not commit `.p8`, `.p12`, provisioning profiles, app-specific passwords, or e
 
 ## TestFlight Submission Lane
 
+For an iPhone or iPad app, use the kit's shared workflow from the first build: [Every green change reaches testers](https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-change-reaches-testers). It picks the commit, numbers, signs and uploads the build, and gives it to the internal testers. The rest of this section is for an app it doesn't cover, or a build outside it.
+
 Treat TestFlight as a first-class Apple distribution channel, not a prelude to
 bespoke browser work. The app repo should declare an iOS `testflight` channel in
 `distribution/apple-distribution.json` with:

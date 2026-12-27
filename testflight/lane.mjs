@@ -1,0 +1,153 @@
+// What .github/workflows/testflight.yml asks of git, GitHub and Apple, around ship.sh:
+//   pick                              the commit of main to send, in the step's outputs, or the reason there is none
+//   settings <settings> <bundle id>   the app's version, team and entitlements file, from xcodebuild's settings
+//   number                            the next build number
+//   entitlements <settings> <folder>  puts back what an unsigned archive lost
+//   out <build>                       waits for Apple, gives the build to the app's internal testers, and marks its commit
+//   tags                              adds to this clone the testflight/ tags GitHub refused, for app-store/action.yml
+// Each try leaves a "TestFlight" status on its commit, and a build that's out leaves the tag testflight/<build> too.
+// GitHub can refuse the tag on a commit behind main, so the status is what counts.
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as rest } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+const HELD = "distribution/testflight-held.txt";
+const run = (command, ...args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 1e8 }).trim();
+const gh = (...args) => JSON.parse(run("gh", "api", ...args));
+const repo = process.env.GITHUB_REPOSITORY;
+const tell = (text) => { console.log(text); appendFileSync(process.env.GITHUB_STEP_SUMMARY ?? "/dev/null", `${text}\n`); };
+
+/**
+ * The newest commit of main whose checks all passed, when its app differs from the last build that went out.
+ * commits: main's, newest first. out: those a build came from. passed(sha), changed(a, b) and tries(sha) ask git and GitHub.
+ */
+export function choose({ commits, out, passed, changed, tries }) {
+  const last = commits.findIndex((sha) => out.has(sha));
+  const sha = (last < 0 ? commits : commits.slice(0, last)).find(passed);
+  if (!sha) return { why: "no commit after the last build has passed its checks" };
+  if (last >= 0 && !changed(commits[last], sha)) return { why: "nothing the app is built from has changed since the last build" };
+  if (tries(sha) >= 2) return { why: `${sha} was tried twice and didn't get out, so it waits for the next change. To try it again, run this workflow by hand` };
+  return { sha, why: "it passed its checks, and its app is new" };
+}
+
+const status = (sha, state, description) => run("gh", "api", `repos/${repo}/statuses/${sha}`, "--silent", "-f", "context=TestFlight", "-f", `state=${state}`, "-f", `description=${description}`,
+  "-f", `target_url=${process.env.GITHUB_SERVER_URL}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`);
+
+/** The builds that the newest commits of main say are out, by commit. */
+function markedBuilds(head) {
+  const [owner, name] = repo.split("/");
+  const { nodes } = gh("graphql", "-f", `query={ repository(owner: "${owner}", name: "${name}") { object(oid: "${head}") { ... on Commit { history(first: 100) { nodes { oid status { context(name: "TestFlight") { state description } } } } } } } }`).data.repository.object.history;
+  return new Map(nodes.flatMap(({ oid, status }) => {
+    const build = status?.context?.state === "SUCCESS" && status.context.description?.match(/^Build ([\d.]+) is on TestFlight/)?.[1];
+    return build ? [[oid, build]] : [];
+  }));
+}
+
+/** The newest commits of main that a build came from. */
+function sentCommits(commits) {
+  const tagged = run("git", "for-each-ref", "--format=%(objectname) %(*objectname)", "refs/tags/testflight/").split("\n").map((line) => line.split(" ").filter(Boolean).at(-1));
+  return new Set([...tagged, ...markedBuilds(commits[0]).keys()]);
+}
+
+/** One target of the project as xcodebuild describes it, with $(NAME) in its entitlements filled in. */
+const appOf = (settings, bundleId) => {
+  const found = settings.map(({ buildSettings }) => buildSettings).find((target) => target.PRODUCT_BUNDLE_IDENTIFIER === bundleId);
+  if (!found) throw new Error(`No target of the project has the bundle id ${bundleId}.`);
+  return found;
+};
+export const expand = (text, settings) => text.replace(/\$[({](\w+)[)}]/g, (whole, name) => (/^(App|Team)IdentifierPrefix$/.test(name) ? `${settings.DEVELOPMENT_TEAM}.` : settings[name] ?? whole));
+const entitlementsOf = ({ CODE_SIGN_ENTITLEMENTS: file, SRCROOT }) => (file ? join(SRCROOT, file) : "");
+
+async function apple() {
+  const { createAppStoreConnectClient, loadAscAuth } = await import("../dist/asc.js");
+  const client = createAppStoreConnectClient({ auth: await loadAscAuth(process.env.APPLE_DISTRIBUTION_KIT_CONFIG), retry: { attempts: 5 } });
+  const { data } = await client.get("/v1/apps", { "filter[bundleId]": process.env.BUNDLE_ID });
+  const app = data.find(({ attributes }) => attributes.bundleId === process.env.BUNDLE_ID);
+  if (!app) throw new Error(`App Store Connect has no app ${process.env.BUNDLE_ID}. Create it there first.`);
+  return { client, app: app.id };
+}
+/** Asks every half minute until there is an answer, for up to an hour. */
+async function until(what, ask) {
+  for (let n = 0; n < 120; n++) {
+    const answer = await ask();
+    if (answer) return answer;
+    await rest(30_000);
+  }
+  throw new Error(`Waited an hour for ${what}.`);
+}
+
+const does = {
+  pick() {
+    if (existsSync(HELD)) return tell(`No build: ${HELD} holds them. ${readFileSync(HELD, "utf8").trim()}`);
+    const byHand = process.env.GITHUB_EVENT_NAME === "workflow_dispatch";
+    const commits = run("git", "rev-list", "--first-parent", "-n", "300", "HEAD").split("\n");
+    const green = process.env.CHECKS.split(/\s+/).filter(Boolean).map((file) =>
+      new Set(gh(`repos/${repo}/actions/workflows/${file}/runs?branch=${run("git", "branch", "--show-current")}&event=push&status=success&per_page=100`).workflow_runs.map(({ head_sha }) => head_sha)));
+    const { sha, why } = choose({
+      commits, out: sentCommits(commits), passed: (sha) => green.every((passed) => passed.has(sha)),
+      changed: (a, b) => run("git", "diff", "--name-only", a, b, "--", ...process.env.APP.split(/\s+/).filter(Boolean), ":!*.md") !== "",
+      // Counted when a try starts, so one whose Mac died counts too.
+      tries: (sha) => (byHand ? 0 : gh(`repos/${repo}/commits/${sha}/statuses?per_page=100`).filter(({ context, state }) => context === "TestFlight" && state === "pending").length)
+    });
+    if (!sha) return tell(`No build: ${why}.`);
+    status(sha, "pending", "On its way to TestFlight");
+    appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\n`);
+    tell(`Sending ${sha}: ${why}.`);
+  },
+  tags() {
+    for (const [sha, build] of markedBuilds(run("git", "rev-parse", process.env.MAIN))) {
+      if (!run("git", "tag", "--list", `testflight/${build}`)) run("git", "tag", `testflight/${build}`, sha);
+    }
+  },
+  settings(file, bundleId) {
+    const app = appOf(JSON.parse(readFileSync(file, "utf8")), bundleId);
+    if (!app.DEVELOPMENT_TEAM || !app.MARKETING_VERSION) throw new Error("The app's target needs DEVELOPMENT_TEAM and MARKETING_VERSION.");
+    console.log(JSON.stringify({ version: app.MARKETING_VERSION, team: app.DEVELOPMENT_TEAM, entitlements: entitlementsOf(app) }));
+  },
+  async number() {
+    const { client, app } = await apple();
+    const { data } = await client.get("/v1/builds", { "filter[app]": app, sort: "-uploadedDate", limit: "200", "fields[builds]": "version" });
+    console.log(Math.max(0, ...data.map(({ attributes }) => Number.parseInt(attributes.version, 10)).filter(Number.isFinite)) + 1);
+  },
+  entitlements(file, folder) {
+    const targets = JSON.parse(readFileSync(file, "utf8")).map(({ buildSettings }) => buildSettings);
+    // The ones inside an app are signed before it.
+    const bundles = run("find", folder, "-name", "*.app", "-o", "-name", "*.appex").split("\n").sort((a, b) => b.length - a.length);
+    for (const bundle of bundles) {
+      const id = run("plutil", "-extract", "CFBundleIdentifier", "raw", "-o", "-", join(bundle, "Info.plist"));
+      const target = targets.find((one) => one.PRODUCT_BUNDLE_IDENTIFIER === id);
+      const own = target ? entitlementsOf(target) : "";
+      if (!own) continue;
+      const filled = join(mkdtempSync(join(tmpdir(), "entitlements-")), "app.entitlements");
+      writeFileSync(filled, expand(readFileSync(own, "utf8"), target));
+      run("codesign", "-f", "-s", "-", "--entitlements", filled, bundle);
+    }
+  },
+  async out(build) {
+    const { client, app } = await apple();
+    const { giveToTesters } = await import("../dist/app-store-release.js");
+    const id = await until("Apple to process the build", async () => {
+      const [found] = (await client.get("/v1/builds", { "filter[app]": app, "filter[version]": build, "filter[preReleaseVersion.platform]": "IOS" })).data;
+      if (["FAILED", "INVALID"].includes(found?.attributes.processingState)) throw new Error(`Apple says build ${build} is ${found.attributes.processingState}.`);
+      return found?.attributes.processingState === "VALID" && found.id;
+    });
+    await giveToTesters(client, { bundleId: process.env.BUNDLE_ID, platform: "IOS", builds: [build] });
+    const groups = (await client.get("/v1/betaGroups", { "filter[app]": app, limit: "200" })).data.filter(({ attributes }) => attributes.isInternalGroup);
+    if (!groups.length) console.log(`::warning::The app has no internal TestFlight group, so nobody can install build ${build}. Make one in App Store Connect.`);
+    else await until("Apple to let testers install the build", async () => {
+      const state = (await client.get(`/v1/builds/${id}/buildBetaDetail`)).data.attributes.internalBuildState;
+      if (state === "MISSING_EXPORT_COMPLIANCE") throw new Error("Apple asks whether the app uses encryption. Put ITSAppUsesNonExemptEncryption in its Info.plist.");
+      return state === "IN_BETA_TESTING";
+    });
+    const sha = run("git", "rev-parse", "HEAD");
+    status(sha, "success", `Build ${build} is on TestFlight`);
+    try { run("gh", "api", `repos/${repo}/git/refs`, "--silent", "-f", `ref=refs/tags/testflight/${build}`, "-f", `sha=${sha}`); } catch { console.log(`GitHub refused the tag testflight/${build}, so the commit's status is what says it.`); }
+    tell(groups.length ? `Build ${build} is with ${groups.map(({ attributes }) => attributes.name).join(" and ")}, from ${sha}.` : `Apple has build ${build}, from ${sha}.`);
+  }
+};
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  try { await does[process.argv[2]](...process.argv.slice(3)); } catch (error) { console.error(`error: ${error.stderr?.trim() || error.message}`); process.exit(1); }
+}

@@ -178,7 +178,8 @@ Work in small PRs that leave the app runnable after each merge:
 5. Build core offline/read paths before mutation-heavy flows.
 6. Add native integrations one at a time with tests and a visible product reason.
 7. Keep a scenario verifier script that proves the critical flows from the command line.
-8. Dogfood locally on simulator and macOS app before broadening distribution.
+8. For an iPhone or iPad app, set up its TestFlight workflow with its first build, so merged changes reach testers with nobody sending them: [Every green change reaches testers](https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-change-reaches-testers).
+9. Dogfood locally on simulator and macOS app before broadening distribution.
 
 Use sub-agents for parallel implementation only with disjoint write scopes. Always use a harsh reviewer sub-agent before merging.
 
@@ -290,5 +291,6 @@ Before calling native Apple app work done:
 - Core workflows are implemented, not mocked.
 - Native-only value is visible in product behavior.
 - Tests and scenario verification are green.
+- An iPhone or iPad app has had a build reach its testers from a merged change, sent by its own workflow and by nobody's hand.
 - Reviewer sub-agents have approved the implementation.
 - Any remaining paid-account actions are documented as blocked by account state, not deferred engineering work.

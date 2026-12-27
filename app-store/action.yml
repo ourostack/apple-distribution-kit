@@ -21,6 +21,15 @@ runs:
       shell: bash
       working-directory: ${{ github.action_path }}/..
       run: npm ci --loglevel=error
+    # The TestFlight workflow (testflight/lane.mjs) marks the commit, because GitHub can refuse the tag.
+    - name: The builds whose tag GitHub refused
+      if: inputs.build-tags == 'testflight/'
+      continue-on-error: true
+      shell: bash
+      env:
+        MAIN: origin/${{ github.event.repository.default_branch }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: node ${{ github.action_path }}/../testflight/lane.mjs tags
     - name: Send the newest build to the App Store
       shell: bash
       env:
