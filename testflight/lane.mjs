@@ -15,6 +15,7 @@ import { setTimeout as rest } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const HELD = "distribution/testflight-held.txt";
+const NOTES = "distribution/what-to-test.txt";
 const run = (command, ...args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 1e8 }).trim();
 const gh = (...args) => JSON.parse(run("gh", "api", ...args));
 const repo = process.env.GITHUB_REPOSITORY;
@@ -59,6 +60,11 @@ const appOf = (settings, bundleId) => {
   return found;
 };
 export const expand = (text, settings) => text.replace(/\$[({](\w+)[)}]/g, (whole, name) => (/^(App|Team)IdentifierPrefix$/.test(name) ? `${settings.DEVELOPMENT_TEAM}.` : settings[name] ?? whole));
+/** What testers read under What to Test, for one build. Apple takes 4,000 characters. */
+export const notesFor = (build, locale, text) => ({
+  method: "POST", path: "/v1/betaBuildLocalizations",
+  body: { data: { type: "betaBuildLocalizations", attributes: { locale, whatsNew: text.trim().slice(0, 4000) }, relationships: { build: { data: { type: "builds", id: build } } } } }
+});
 const entitlementsOf = ({ CODE_SIGN_ENTITLEMENTS: file, SRCROOT }) => (file ? join(SRCROOT, file) : "");
 
 async function apple() {
@@ -134,6 +140,15 @@ const does = {
       if (["FAILED", "INVALID"].includes(found?.attributes.processingState)) throw new Error(`Apple says build ${build} is ${found.attributes.processingState}.`);
       return found?.attributes.processingState === "VALID" && found.id;
     });
+    if (existsSync(NOTES)) {
+      // Before testers have the build. A problem with its notes is no reason to keep it from them.
+      try {
+        const { executeTestFlightRequests } = await import("../dist/testflight.js");
+        const { attributes } = (await client.get(`/v1/apps/${app}`)).data;
+        const { takenOut } = await executeTestFlightRequests({ client, requests: [notesFor(id, attributes.primaryLocale, readFileSync(NOTES, "utf8"))] });
+        console.log(`Testers see ${NOTES} as What to Test${takenOut ? `, without ${takenOut.join(" ")}, which Apple refused` : ""}.`);
+      } catch (error) { console.log(`::warning::Build ${build} has no What to Test: ${error.message.replace(/\s+/g, " ")}`); }
+    }
     await giveToTesters(client, { bundleId: process.env.BUNDLE_ID, platform: "IOS", builds: [build] });
     const groups = (await client.get("/v1/betaGroups", { "filter[app]": app, limit: "200" })).data.filter(({ attributes }) => attributes.isInternalGroup);
     if (!groups.length) console.log(`::warning::The app has no internal TestFlight group, so nobody can install build ${build}. Make one in App Store Connect.`);

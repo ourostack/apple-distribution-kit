@@ -4,12 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import type { AppStoreConnectClient } from "../src/asc.js";
+import { executeTestFlightRequests, type TestFlightRequest } from "../src/testflight.js";
 
 const lane = fileURLToPath(new URL("../testflight/lane.mjs", import.meta.url));
 // Loaded by path, because it's plain JavaScript that the workflow runs as it is.
-const { choose, expand } = (await import(lane)) as {
+const { choose, expand, notesFor } = (await import(lane)) as {
   choose: (input: { commits: string[]; out: Set<string>; passed: (sha: string) => boolean; changed: (a: string, b: string) => boolean; tries: (sha: string) => number }) => { sha?: string; why: string };
   expand: (text: string, settings: Record<string, string>) => string;
+  notesFor: (build: string, locale: string, text: string) => TestFlightRequest;
 };
 const pick = (more: Partial<Parameters<typeof choose>[0]> = {}) => choose({ commits: ["c", "b", "a"], out: new Set(["a"]), passed: () => true, changed: () => true, tries: () => 0, ...more });
 
@@ -75,5 +78,15 @@ describe("the TestFlight workflow sends each green change of the app once", { ti
 
   it("fills in an entitlements file's names as Xcode would", () => {
     expect(expand("$(AppIdentifierPrefix)a ${PRODUCT_BUNDLE_IDENTIFIER} $(UNKNOWN)", { DEVELOPMENT_TEAM: "T", PRODUCT_BUNDLE_IDENTIFIER: "b" })).toBe("T.a b $(UNKNOWN)");
+  });
+
+  it("writes What to Test over what Apple copied from the build before", async () => {
+    const sent: unknown[] = [];
+    const client = {
+      get: async () => ({ data: [{ id: "old", type: "betaBuildLocalizations", attributes: { locale: "en-US" } }] }),
+      request: async (request: unknown) => { sent.push(request); return {}; }
+    } as unknown as AppStoreConnectClient;
+    await executeTestFlightRequests({ client, requests: [notesFor("b", "en-US", "Fold the phone.\n")] });
+    expect(sent).toEqual([{ method: "PATCH", path: "/v1/betaBuildLocalizations/old", body: { data: { type: "betaBuildLocalizations", id: "old", attributes: { whatsNew: "Fold the phone." } } } }]);
   });
 });
