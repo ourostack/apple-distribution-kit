@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 const script = fileURLToPath(new URL("../app-store/run.sh", import.meta.url));
 
 /** Runs the action's script with a made-up kit and gh, and returns what it asked of them. */
-async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; fixedTags?: string; closedBy?: string; issuesFail?: boolean; shallow?: boolean; noListing?: boolean; ownListings?: boolean }) {
+async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; fixedTags?: string; closedBy?: string; issuesFail?: boolean; shallow?: boolean; noListing?: boolean; ownListings?: boolean; env?: Record<string, string> }) {
   const directory = await mkdtemp(join(tmpdir(), "adk-action-"));
   const calls = join(directory, "calls");
   await writeFile(calls, "");
@@ -24,7 +24,7 @@ async function runAction(input: { answers: { result?: object; error?: object }[]
   await tool("git", `case "$*" in rev-parse*) echo ${input.shallow ?? false} ;; *ls-tree*testflight/20) printf 'App/PrivacyInfo.xcprivacy\\nREADME.md\\n' ;; *ls-tree*) ;; "show testflight/20:App/PrivacyInfo.xcprivacy") echo "<dict/>" ;; show*) ${input.ownListings ? `case "$2" in testflight/20:*) echo '{"version":{}}' ;; *) exit 128 ;; esac` : "exit 128"} ;; *cat-file*unknown*) exit 1 ;; *cat-file*) ;; *--contains*) printf '%b' "${input.fixedTags ?? ""}" ;; *) printf '%b' "${input.tags ?? "testflight/9\\ntestflight/20\\ntestflight/old-3\\n"}" ;; esac`);
   const env = {
     PATH: `${directory}:${process.env.PATH}`, KIT: join(directory, "kit"), BUNDLE_ID: "app.example", PLATFORMS: "IOS", LISTING: join(directory, "listing.json"),
-    BUILD_TAGS: "testflight/", MAIN: "origin/main", GITHUB_REPOSITORY: "example/app", ASC_KEY_ID: "K", ASC_ISSUER_ID: "I", ASC_KEY_BASE64: "a2V5"
+    BUILD_TAGS: "testflight/", MAIN: "origin/main", GITHUB_REPOSITORY: "example/app", ASC_KEY_ID: "K", ASC_ISSUER_ID: "I", ASC_KEY_BASE64: "a2V5", ...input.env
   };
   const output = await new Promise<string>((resolve, reject) => execFile(script, { env }, (error, stdout, stderr) => (error ? reject(new Error(stdout + stderr)) : resolve(stdout))));
   const asked = await readFile(calls, "utf8");
@@ -59,6 +59,25 @@ describe("the App Store action", { timeout: 60_000 }, () => {
       expect(answered.asked).toContain("--listing ");
       expect(answered.asked).not.toContain("--build-listings");
     }
+  });
+
+  it("sends the whole listing and its screenshots only when asked, and says which pictures stayed", async () => {
+    expect((await runAction({ answers: [submitted] })).asked).not.toMatch(/whole-listing|screenshots/);
+    const left = { result: { ...submitted.result, picturesLeftAlone: ["APP_DESKTOP"] } };
+    const { output, asked } = await runAction({ answers: [left], env: { WHOLE_LISTING: "true", SCREENSHOTS: "/some/pictures" } });
+    expect(asked).toMatch(/kit store release .*--screenshots \/some\/pictures --whole-listing /);
+    expect(output).toContain("::warning::");
+  });
+
+  it("previews the listing for each platform without sending anything, and fails when it can't", async () => {
+    const env = { PREVIEW: "true", PLATFORMS: "IOS MAC_OS", SCREENSHOTS: "/some/pictures" };
+    const same = { result: { summary: "The same." } };
+    const { output, asked } = await runAction({ answers: [same, same], env });
+    expect(asked).toMatch(/kit store preview-listing .*--platform IOS .*--screenshots \/some\/pictures/);
+    expect(asked).toContain("--platform MAC_OS");
+    expect(asked).not.toMatch(/store release|gh /);
+    expect(output).toContain("MAC_OS: ");
+    await expect(runAction({ answers: [{ error: { message: "Apple is down" } }], env })).rejects.toThrow();
   });
 
   it("warns when What's New is the plain line, and sends without a listing when the app has none", async () => {

@@ -1,6 +1,7 @@
 import { AppStoreConnectError, createAppStoreConnectClient, loadAscAuth, type AppStoreConnectClient } from "./asc.js";
 import { DEFAULT_WHATS_NEW, sendWhatsNew, takenOutLine } from "./whats-new.js";
 import { declaredInWords, missingPrivacyAnswers } from "./privacy.js";
+import { planListing, wholeListing, withoutReviewDetails, type ListingPlan, type WholeListing } from "./listing.js";
 import { repeatedOnAppStore } from "./screenshots.js";
 import { LIVE_STATES, REJECTED_STATES, RELEASING_STATES, type ReviewPlatform } from "./review.js";
 
@@ -36,6 +37,10 @@ export interface AppStoreRelease {
   plainWhatsNew?: string[];
   /** The characters App Store Connect refused in What's New, which was sent without them. */
   takenOut?: string[];
+  /** What was changed on the version's App Store page, as "en-US: description" or "APP_IPHONE_67: 8 screenshots in place of 6". */
+  listingChanges?: string[];
+  /** The screenshot sets that kept Apple's pictures, because the listing names them and there was no picture to send. */
+  picturesLeftAlone?: string[];
   /** Why internal testers could not be given the build. The release went on without them. */
   notGivenToTesters?: string;
   /** Only when an app's first version was rejected, since nothing compares its privacy answers: the data types the newest build declares. */
@@ -43,13 +48,14 @@ export interface AppStoreRelease {
 }
 
 /** What a listing file says about a release: its notes, the version they are for, whether it rolls out in phases, and how it describes and rates the app. */
-export type ListingWords = Pick<ReleaseInput, "whatsNew" | "whatsNewFor" | "whatsNewByLanguage" | "phasedRelease" | "description" | "ageRating">;
+export type ListingWords = Pick<ReleaseInput, "whatsNew" | "whatsNewFor" | "whatsNewByLanguage" | "phasedRelease" | "description" | "ageRating" | "whole">;
 
 /**
  * Reads a listing file's `version.versionString`, `version.whatsNew`, `version.phasedRelease`, `version.description`,
  * `ageRating` and each language's own `localizations.<language>.whatsNew`. Words may be one string or a list of lines.
+ * With `whole`, it reads everything else on the app's page too.
  */
-export function listingWords(listing: unknown): ListingWords {
+export function listingWords(listing: unknown, whole = false): ListingWords {
   const root = isRecord(listing) ? listing : {};
   const version = isRecord(root.version) ? root.version : {};
   const text = (value: unknown) => (Array.isArray(value) ? value.join("\n") : typeof value === "string" ? value : "");
@@ -61,7 +67,8 @@ export function listingWords(listing: unknown): ListingWords {
     ...(text(version.whatsNew) !== "" ? { whatsNew: text(version.whatsNew) } : {}),
     ...(text(version.description) !== "" ? { description: text(version.description) } : {}),
     ...(isRecord(root.ageRating) ? { ageRating: root.ageRating } : {}),
-    ...(typeof version.versionString === "string" ? { whatsNewFor: version.versionString } : {})
+    ...(typeof version.versionString === "string" ? { whatsNewFor: version.versionString } : {}),
+    ...(whole ? { whole: wholeListing(root) } : {})
   };
 }
 
@@ -108,6 +115,10 @@ export interface ReleaseInput {
    */
   description?: string;
   ageRating?: Readonly<Record<string, unknown>>;
+  /** The rest of the listing: every language's words, the App Review details, the categories and the pictures. */
+  whole?: WholeListing;
+  /** The folder of screenshots that `whole` names the folders of. Without it, Apple's pictures stay. */
+  screenshots?: string;
   /** Release in phases over 7 days, as Apple offers for an update. */
   phasedRelease?: boolean;
   /**
@@ -143,9 +154,10 @@ export async function releaseToAppStore(client: AppStoreConnectClient, input: Re
 }
 
 async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise<AppStoreRelease> {
-  const sleep = input.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const sleep = input.sleep ?? wait;
   const { platform } = input;
-  const { id: appId, language: mainLanguage } = await findApp(client, input.bundleId);
+  const app = await findApp(client, input.bundleId);
+  const appId = app.id;
   const versions = await readVersions(client, appId, platform);
   if (!input.first && !versions.some(({ state }) => [...APPROVED_ONCE, ...REJECTED_STATES].includes(state))) {
     return { state: "not-approved-yet", summary: "App Review has not approved a version of this app yet, so nothing was sent. Make the first submission with --first." };
@@ -215,18 +227,16 @@ async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise
   if (listing.phasedRelease && !(await hasPhasedRelease(client, versionId))) {
     await client.request({ method: "POST", path: "/v1/appStoreVersionPhasedReleases", body: { data: { type: "appStoreVersionPhasedReleases", attributes: { phasedReleaseState: "INACTIVE" }, relationships: { appStoreVersion: ref("appStoreVersions", versionId) } } } });
   }
-  if (listing.ageRating) await rate(client, appId, listing.ageRating);
+  const page = await applyListing(client, app, versionId, listing, input).catch((error: Error) => {
+    throw new Error(`${build.version} (${build.number}) was not sent, so that it doesn't go out with an old or half-changed listing: ${withoutReviewDetails(error.message, listing.whole)}`);
+  });
   // Apple refuses What's New on an app's first version, and requires it in every language after that. A language's
   // own notes for this version win, so a newer build's notes replace an older build's. Without them, what someone
   // wrote on the version stays, so a translation is never replaced by the notes shared between languages.
   const plain: string[] = [];
   const refused: string[] = [];
   const words = list(await client.get(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations`, { limit: "50" }))
-    .map((raw) => ({ id: String(raw.id), language: String(attributes(raw).locale ?? raw.id), written: attributes(raw).whatsNew, description: attributes(raw).description }));
-  const main = words.find(({ language }) => language === mainLanguage);
-  if (main && listing.description !== undefined && listing.description !== main.description) {
-    await patch(client, "appStoreVersionLocalizations", main.id, { description: listing.description });
-  }
+    .map((raw) => ({ id: String(raw.id), language: String(attributes(raw).locale ?? raw.id), written: attributes(raw).whatsNew }));
   if (live) {
     const forThis = listing.whatsNewFor === undefined || listing.whatsNewFor === build.version;
     for (const { id, language, written } of words) {
@@ -241,14 +251,18 @@ async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise
   if (repeats.length > 0) {
     throw new Error(`${build.version} (${build.number}) is ready but was not sent, because its listing shows the same picture twice: ${repeats.join("; ")}. Replace or remove one of each pair; then this works again.`);
   }
-  await submit(client, appId, platform, versionId);
+  await submit(client, appId, platform, versionId).catch((error: Error) => {
+    throw Object.assign(error, { message: withoutReviewDetails(error.message, listing.whole) });
+  });
   return {
     state: "submitted", version: build.version, build: build.number,
     ...(plain.length > 0 ? { plainWhatsNew: plain } : {}), ...(refused.length > 0 ? { takenOut: refused } : {}),
+    ...(page.changes.length > 0 ? { listingChanges: page.changes } : {}), ...(page.leftAlone.length > 0 ? { picturesLeftAlone: page.leftAlone } : {}),
     summary: [
       `${build.version} (${build.number}) is waiting for review and goes live when Apple approves it.`,
       ...(plain.length > 0 ? [`What's New reads "${DEFAULT_WHATS_NEW}" in ${plain.join(", ")}, because the listing has no notes for ${build.version}.`] : []),
-      ...(refused.length > 0 ? [takenOutLine(refused)] : [])
+      ...(refused.length > 0 ? [takenOutLine(refused)] : []),
+      ...pageLines(page)
     ].join(" ")
   };
 }
@@ -334,24 +348,58 @@ async function itemsForVersion(client: AppStoreConnectClient, id: string, versio
   return mine;
 }
 
-/** Sends the age rating answers that differ from Apple's. The live app keeps its own until the new version is approved. */
-async function rate(client: AppStoreConnectClient, appId: string, wanted: Readonly<Record<string, unknown>>): Promise<void> {
-  // The app's platforms share this information, so while one is with App Review the other finds none open for editing.
-  const order = (info: JsonRecord) => { const state = String(attributes(info).state); return EDITABLE.includes(state) ? 0 : state === "READY_FOR_DISTRIBUTION" ? 2 : 1; };
-  const [newest] = list(await client.get(`/v1/apps/${appId}/appInfos`))
-    .filter((info) => attributes(info).state !== "REPLACED_WITH_NEW_INFO").sort((a, b) => order(a) - order(b));
-  if (!newest) throw new Error("App Store Connect returned no app information, so the listing's age rating can't be compared. Nothing was submitted.");
-  const { data } = (await client.get(`/v1/appInfos/${String(newest.id)}/ageRatingDeclaration`)) as { data: JsonRecord };
-  const changed = Object.entries(wanted).filter(([question, answer]) => (attributes(data)[question] ?? null) !== answer);
-  if (changed.length === 0) return;
-  if (order(newest) !== 0) throw new Error(`The listing's age rating has new answers (${changed.map(([question]) => question).join(", ")}), and App Store Connect has no app information open for them. Nothing was submitted; this works once the version with App Review is out.`);
-  await patch(client, "ageRatingDeclarations", String(data.id), Object.fromEntries(changed));
+/** Makes the version's page match the listing, or changes nothing when Apple can't take all of it now. */
+async function applyListing(client: AppStoreConnectClient, app: App, versionId: string, listing: ListingWords, input: ReleaseInput): Promise<ListingPlan> {
+  const plan = await planListing(client, listingInput(app, versionId, listing, input));
+  if (plan.locked.length > 0) {
+    throw new Error(`App Store Connect has no app information open for its new answers (${plan.locked.join("; ")}), because the app has a version with App Review, on this platform or another. This works once that one is out.`);
+  }
+  await plan.apply();
+  return plan;
 }
 
-async function findApp(client: AppStoreConnectClient, bundleId: string): Promise<{ id: string; language: unknown }> {
+function listingInput(app: App, versionId: string, listing: ListingWords, input: ReleaseInput) {
+  const { whole } = listing;
+  // Answers written for App Review win over the notes the listing keeps.
+  const { notes, ...review } = whole?.review ?? {};
+  return {
+    app, versionId, description: listing.description, ageRating: listing.ageRating, screenshots: input.screenshots,
+    whole: whole && { ...whole, review: input.reviewNotes === undefined ? whole.review : review }, sleep: input.sleep ?? wait, fetchPublic: input.fetchPublic
+  };
+}
+
+const pageLines = ({ changes, leftAlone }: Pick<ListingPlan, "changes" | "leftAlone">) => [
+  ...(changes.length > 0 ? [`Its App Store page changes: ${changes.join("; ")}.`] : []),
+  ...(leftAlone.length > 0 ? [`These sets keep Apple's pictures, because there are none here to compare: ${leftAlone.join(", ")}.`] : [])
+];
+
+export interface ListingPreview { summary: string; version: string; changes: string[]; leftAlone: string[] }
+
+/** What the next release would change on the app's App Store page. It only reads. */
+export async function previewListing(client: AppStoreConnectClient, input: Pick<ReleaseInput, "bundleId" | "platform" | "screenshots"> & ListingWords): Promise<ListingPreview> {
+  const app = await findApp(client, input.bundleId);
+  const versions = await readVersions(client, app.id, input.platform);
+  // The version a new one would start from: one still open, then the newest that Apple has.
+  const from = versions.find(({ state }) => EDITABLE.includes(state)) ?? [...versions].sort((a, b) => compareVersions(b.version, a.version))[0];
+  if (!from) throw new Error(`The app has no ${input.platform} version yet, so there is nothing to compare the listing with.`);
+  const { changes, leftAlone, locked } = await planListing(client, listingInput(app, from.id, input, input));
+  return {
+    version: from.version, changes, leftAlone,
+    summary: [`Compared with ${from.version} (${from.state}).`, ...(changes.length > 0 ? [] : ["Its App Store page is the same."]), ...pageLines({ changes, leftAlone }),
+      ...(locked.length > 0 ? [`Apple can't take these while a version of the app is with App Review: ${locked.join("; ")}.`] : [])].join(" ")
+  };
+}
+
+export async function previewListingFromConfig({ configPath, baseUrl, ...input }: { configPath: string; baseUrl?: string | undefined } & Parameters<typeof previewListing>[1]): Promise<ListingPreview> {
+  return previewListing(createAppStoreConnectClient({ auth: await loadAscAuth(configPath), baseUrl, retry: { attempts: 4 } }), input);
+}
+
+interface App { id: string; language: unknown; contentRights: unknown }
+
+async function findApp(client: AppStoreConnectClient, bundleId: string): Promise<App> {
   const app = list(await client.get("/v1/apps", { "filter[bundleId]": bundleId })).find((candidate) => attributes(candidate).bundleId === bundleId);
   if (!app) throw new Error(`No App Store Connect app has bundle ID ${bundleId}`);
-  return { id: String(app.id), language: attributes(app).primaryLocale };
+  return { id: String(app.id), language: attributes(app).primaryLocale, contentRights: attributes(app).contentRightsDeclaration };
 }
 
 async function readVersions(client: AppStoreConnectClient, appId: string, platform?: ReviewPlatform): Promise<Version[]> {
@@ -397,6 +445,7 @@ async function patch(client: AppStoreConnectClient, type: string, id: string, va
   return (await sendWhatsNew(client, { method: "PATCH", path: `/v1/${type}/${id}`, body: { data: { type, id, attributes: values, ...(relationships ? { relationships } : {}) } } })).takenOut;
 }
 
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 type JsonRecord = Record<string, unknown>;
 const ref = (type: string, id: string) => ({ data: { type, id } });
 const isRecord = (value: unknown): value is JsonRecord => typeof value === "object" && value !== null && !Array.isArray(value);

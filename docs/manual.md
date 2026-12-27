@@ -249,6 +249,7 @@ Every input is described in [`app-store/action.yml`](../app-store/action.yml), s
 - **Anything else Apple refuses**, such as a missing screenshot, opens a "stuck" issue with Apple's reason. The action retries every hour and closes the issue when it works.
 - **What's New** comes from the listing file, `distribution/app-store.json`, when `version.versionString` there is the version being sent, so old notes never repeat. The action reads that file from the commit of the build it sends, so notes merged with a later fix wait for the build that has it. A correction to the notes alone needs a new build too, except in answer to a rejection, which uses the file on main. A listing your workflow makes is in no commit, and is used as it is. Each language's own `localizations.<language>.whatsNew` is written for that language, over what the version had, so a newer build brings its own notes. A language without its own keeps what someone wrote in App Store Connect, or else gets `version.whatsNew`. A language left with nothing gets "Fixes and improvements.", and the run warns and names it. A character App Store Connect refuses, such as 💪, is taken out of the notes, and the run says which.
 - **The description and the age rating** go with every build too, from the same listing file as What's New and only where they differ from App Store Connect: `version.description` for the app's main language, and `ageRating`, Apple's answers by their API names. They describe the app, not one version, so they are sent even when `version.versionString` is older. Before, they went out only when someone sent them by hand while a version was open, which this action leaves no time for. Correct them in the listing file: an edit made in App Store Connect is replaced by the next build. Leave either out and the kit leaves it alone. Apple's App Privacy answers have no API; see the next point.
+- **The rest of the listing, screenshots included**, goes with every build when the app sets `whole-listing: true`: see [below](#the-whole-listing-screenshots-included).
 - **App Privacy**: an update that collects data the app's answers don't cover is kept back, and the "stuck" issue names each type. The action compares every `.xcprivacy` file in the build's commit with the answers on the app's public page in the US App Store. So declare new data in `PrivacyInfo.xcprivacy` in the pull request that starts collecting it, then add the answers in App Store Connect and publish: [Apple takes them at any time, without an app update](https://developer.apple.com/app-store/app-privacy-details/). The build goes out within the hour. Until a first version is live there is no public page to compare with, so nothing is kept back: if Apple rejects that version, its issue lists what the newest build declares, for you to check and publish before you close it.
 - **A build that isn't fit for the public yet** stays on TestFlight while it has no `build-tags` tag, and with no tagged build at all nothing is sent. An app whose builds need a check that CI can't do uses a prefix of its own, such as `app-store/`, and tags a build once it has passed.
 - **Phased release**: `"phasedRelease": true` under `version` releases each update over 7 days, as Apple offers.
@@ -256,6 +257,36 @@ Every input is described in [`app-store/action.yml`](../app-store/action.yml), s
 - **A serious fault in a waiting build**: `store release --replace-waiting --builds <build>` takes the version back and sends that build. Its wait for review starts again, so the action never does this.
 - **The first submission** is the app team's: `store release --first`. If Apple rejects it, that is handled like any other rejection.
 - **Answers App Review wants in its notes**: `store release --rejection-handled --builds <build> --review-notes answers.txt` replaces the notes and sends the build again. Apple copies the notes to each later version, so send them once.
+
+### The whole listing, screenshots included
+
+With `whole-listing: true`, a change merged to the listing file reaches the App Store with the next build, like the code does. Only what differs from App Store Connect is sent, so pictures are uploaded only when they changed.
+
+```yaml
+          whole-listing: true
+          screenshots: distribution/app-store/screenshots
+```
+
+```json
+{
+  "version": { "copyright": "2026 Example" },
+  "categories": { "primary": "BOOKS", "secondary": "EDUCATION" },
+  "contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT",
+  "review": { "contactEmail": "help@app.example", "demoAccountRequired": false, "notes": "..." },
+  "localizations": { "en-US": { "name": "Example", "subtitle": "...", "privacyPolicyUrl": "https://...", "description": "...", "keywords": "...", "promotionalText": "...", "supportUrl": "https://...", "marketingUrl": "https://..." } },
+  "screenshots": { "iphone-69": { "displayType": "APP_IPHONE_67", "sizes": [[1320, 2868]] } }
+}
+```
+
+- **A field the file leaves out, or sets to null, is left alone.** So to take back a field you added, set it to the old words instead of deleting it. Price and countries are never touched, and neither are creative assets, such as the product page header.
+- **Each folder in `screenshots`** holds one set's PNGs for the app's main language, in the order of their names. A set whose folder is missing or empty keeps Apple's pictures, and the run warns and names it. The listing file comes from the build's own commit; the pictures come from the folder you pass, so make them from that commit if they can differ.
+- **Before anything is changed**, the kit refuses pictures Apple would: a file that isn't a PNG, a size that isn't in `sizes`, transparency, more than 10, or the same picture twice.
+- **If the listing can't be applied, the version is not sent.** The "stuck" issue says why at once, and the action tries again every hour. Apple locks a version's page when it is sent, so sending anyway would put a page that is old, or half changed, in front of people until the version after. For an urgent fix that a listing change is holding up, undo that change on main: the fix goes with the next build. Two things still hold it: Apple not taking pictures at all while a set is half replaced, and a half-sent set that the listing no longer has pictures for. For the second, delete the set in App Store Connect or put it back in the listing.
+- **A new language** has to be added once in App Store Connect. Until then the version is held, and the issue says so.
+- **Platforms share the name, subtitle, privacy link, categories and age rating.** Apple locks those while either platform's version is with App Review, so a change to one waits until both are out. An app on iPhone and Mac should run the action once for each platform, each with its own listing file, and give the shared fields in one of them only.
+- **App Review details** can carry `contactPhone`, `demoAccountName` and `demoAccountPassword`. Don't commit those: add them to a copy of the file in the workflow. The run names the fields it changed and never their values, and takes the values out of any error. Apple doesn't show the demo password again, so it is sent with every version.
+
+To see what would change without sending anything, run the action with `preview: true`, or `store preview-listing --bundle-id app.example --listing <file> --screenshots <dir>`. It compares the listing with the version a new one starts from.
 
 ### What stops a first submission
 
