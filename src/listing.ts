@@ -160,7 +160,7 @@ export async function planListing(client: AppStoreConnectClient, input: ListingI
   // An upload that stopped half way leaves a set that nothing here would finish once the listing no longer has its pictures.
   for (const row of heldSets.filter((held) => !sets.wanted.some((set) => set.displayType === typeOf(held)))) {
     const unfinished = (await screenshots(client, String(row.id))).filter((shot) => state(shot) !== "COMPLETE").length;
-    if (unfinished > 0) throw new Error(`Apple's ${typeOf(row)} set has ${unfinished} unfinished screenshots, and there are none here to put in their place. Give the listing pictures for that set, or delete the set in App Store Connect.`);
+    if (unfinished > 0) throw new Error(`Apple's ${typeOf(row)} set has ${unfinished} unfinished screenshots, and there are none here to put in their place. Give the listing pictures for that set, or delete the set in App Store Connect. If Apple is only still working on them, the next run goes on by itself.`);
   }
   for (const set of sets.wanted) {
     const held = heldSets.find((row) => typeOf(row) === set.displayType);
@@ -221,24 +221,29 @@ async function planPictures({ whole, screenshots: root }: ListingInput): Promise
 }
 
 /**
- * Apple's set holds 10 at most, so the old pictures go first. Every new one gets its place before any is uploaded, so a run
- * that stops here leaves unfinished pictures that the next run sees, and either finishes or refuses to send.
+ * Every new picture gets its place before any is uploaded, and old ones go only as Apple's 10 a set needs the room. So a run
+ * that stops part way leaves unfinished pictures, which the next run sees, and either replaces or refuses to send.
  */
 async function replacePictures(client: AppStoreConnectClient, { fetchPublic = fetch, sleep }: ListingInput, localizationId: string, set: PictureSet, old: readonly JsonRecord[]): Promise<void> {
   set.deleted = old.map(({ id }) => id);
-  for (const id of set.deleted) await client.request({ method: "DELETE", path: `/v1/appScreenshots/${String(id)}` });
+  const going = [...set.deleted];
+  const makeRoom = async (left: number) => {
+    while (going.length > left) await client.request({ method: "DELETE", path: `/v1/appScreenshots/${String(going.shift())}` });
+  };
   set.id ??= ((await client.request({
     method: "POST", path: "/v1/appScreenshotSets",
     body: { data: { type: "appScreenshotSets", attributes: { screenshotDisplayType: set.displayType }, relationships: { appStoreVersionLocalization: to("appStoreVersionLocalizations", localizationId) } } }
   })) as { data: { id: string } }).data.id;
   const places: { id: string; attributes: { uploadOperations: UploadOperation[] } }[] = [];
   for (const { name, png } of set.files) {
+    await makeRoom(MOST_PICTURES - places.length - 1);
     const { data } = (await client.request({
       method: "POST", path: "/v1/appScreenshots",
       body: { data: { type: "appScreenshots", attributes: { fileName: name, fileSize: png.length }, relationships: { appScreenshotSet: to("appScreenshotSets", set.id) } } }
     })) as { data: (typeof places)[number] };
     places.push(data);
   }
+  await makeRoom(0);
   for (const [index, { id, attributes: { uploadOperations } }] of places.entries()) {
     const { name, png, checksum: sourceFileChecksum } = set.files[index]!;
     for (const operation of uploadOperations) await upload(name, png, operation, fetchPublic, sleep);

@@ -25,7 +25,7 @@ const shot = (id: string, png: Buffer, state = "COMPLETE"): Shot => ({ id, fileN
 const [one, two, three] = [picture(0), picture(3), picture(5)];
 
 /** A made-up App Store Connect that keeps an app's page, so a test sees the page that a run leaves behind. */
-function appStore(start: { state?: string; info?: string | null; category?: string | null; review?: Row | null; sets?: Record<string, Shot[]>; languages?: string[]; work?: (reads: number) => string; uploads?: (attempt: number) => number | Error; loses?: boolean; lingers?: boolean; refuses?: (type: string, attributes: Row) => string | undefined } = {}) {
+function appStore(start: { state?: string; info?: string | null; category?: string | null; review?: Row | null; sets?: Record<string, Shot[]>; languages?: string[]; work?: (reads: number) => string; uploads?: (attempt: number) => number | Error; loses?: boolean; lingers?: boolean; stops?: (method: string, type: string) => boolean; refuses?: (type: string, attributes: Row) => string | undefined } = {}) {
   const page = {
     version: { copyright: "2025 A" } as Row,
     words: Object.fromEntries((start.languages ?? ["en-US"]).map((locale) => [locale, { locale, description: "Old", keywords: "a,b", promotionalText: "Same" } as Row])),
@@ -71,6 +71,7 @@ function appStore(start: { state?: string; info?: string | null; category?: stri
     const { attributes = {}, relationships = {}, id } = (body as { data: { attributes?: Row; relationships?: Row; id?: string } } | undefined)?.data ?? {};
     const [, , type, at] = path.split("/") as [string, string, string, string];
     const related = (name: string) => (relationships[name] as { data: { id: string } | null }).data?.id;
+    if (start.stops?.(method, type)) throw new Error("Apple is down");
     if (method === "DELETE" && start.lingers) lingering.push(...Object.values(page.sets).flat().filter((held) => held.id === at));
     if (method === "DELETE") for (const set of Object.keys(page.sets)) page.sets[set] = page.sets[set]!.filter((held) => held.id !== at);
     if (method === "PATCH" && start.refuses?.(type, attributes)) throw new Error(start.refuses(type, attributes));
@@ -89,6 +90,7 @@ function appStore(start: { state?: string; info?: string | null; category?: stri
     if (method === "POST" && type === "appScreenshotSets") { page.sets[String(attributes.screenshotDisplayType)] = []; return { data: { id: attributes.screenshotDisplayType } }; }
     if (method === "POST" && type === "appScreenshots") {
       made += 1;
+      if (page.sets[related("appScreenshotSet")!]!.length >= 10) throw new Error("Apple takes 10");
       if (!start.loses) page.sets[related("appScreenshotSet")!]!.push({ id: `NEW${made}`, fileName: String(attributes.fileName), checksum: "none", state: "AWAITING_UPLOAD" });
       const half = Math.floor(Number(attributes.fileSize) / 2);
       const part = (offset: number, length: number) => ({ method: "PUT", url: `https://upload.example/${made}`, offset, length, requestHeaders: [{ name: "Content-Type", value: "image/png" }] });
@@ -193,6 +195,8 @@ describe("a whole listing", () => {
     const picky = appStore({ refuses: (type, attributes) => (type === "appStoreReviewDetails" ? `'${String(attributes.contactPhone)}' and '${String(attributes.demoAccountPassword)}' are not valid` : undefined) });
     await expect(send(picky, { review })).rejects.toThrow("'[contactPhone]' and '[demoAccountPassword]' are not valid");
     expect(picky.page.submitted).toBe(false);
+    const late = appStore({ refuses: (type) => (type === "reviewSubmissions" ? "'secret-word' does not sign in" : undefined) });
+    await expect(send(late, { review })).rejects.toThrow("'[demoAccountPassword]' does not sign in");
   });
 
   it("is held, with nothing written to the page, when Apple can't take all of it or it names a language the app lacks", async () => {
@@ -259,6 +263,22 @@ describe("a whole listing's screenshots", () => {
     await expect(send(appStore({ languages: ["fr-FR"] }), listing, { screenshots })).rejects.toThrow(/no en-US, the app's main language/);
   });
 
+  it("are never taken away before the new ones have a place, so a stop part way can't ship fewer", async () => {
+    const files = Object.fromEntries([one, two, three].map((png, index) => [`${index}.png`, png]));
+    const screenshots = await folder("room", { phone: files });
+    const old = [6, 1, 2, 4].map((cell) => shot(`A${cell}`, picture(cell)));
+    const full = appStore({ sets: { PHONE: [...old, ...old, old[0]!].map((held, index) => ({ ...held, id: `A${index}` })) } });
+    await expect(send(full, listing, { screenshots })).resolves.toMatchObject({ state: "submitted" });
+    expect(full.page.sets.PHONE!.map(({ checksum }) => checksum)).toEqual([one, two, three].map(sum));
+    for (const stop of ["POST", "DELETE"]) {
+      const store = appStore({ sets: { PHONE: [...old] }, stops: (method, type) => method === stop && type === "appScreenshots" });
+      await expect(send(store, listing, { screenshots })).rejects.toThrow("Apple is down");
+      const untouched = store.page.sets.PHONE!.length === old.length;
+      if (!untouched) await expect(send(store, listing)).rejects.toThrow("unfinished screenshots");
+      expect(untouched).toBe(stop === "POST");
+    }
+  });
+
   it("hold the version when they are no PNGs by name, or have a transparent color", async () => {
     const see = Buffer.concat([one.subarray(0, 33), Buffer.from("....tRNS......"), one.subarray(33)]);
     for (const [name, files, message] of [["jpg", { "1.png": one, "2.JPG": two }, "phone/2.JPG is not sent"], ["clear", { "1.png": see }, "phone/1.png can be see-through"]] as const) {
@@ -320,6 +340,10 @@ describe("the listing commands", () => {
     await cli(["store", "release", ...common]);
     expect(await cli(["store", "release", "--bundle-id", "app.example", "--whole-listing"])).not.toBe(0);
     expect(out.splice(1).join("")).toContain("There is no listing file to send");
+    const broken = join(root, "broken.json");
+    await writeFile(broken, '{ "review": { "demoAccountPassword": secret-word } }');
+    expect(await cli(["store", "release", "--bundle-id", "app.example", "--listing", broken])).not.toBe(0);
+    expect(out.splice(1).join("")).toMatch(/^(?!.*secret).*broken\.json is not valid JSON/s);
     await cli(["store", "release", ...common, "--whole-listing", "--screenshots", root]);
     expect(await cli(["store", "preview-listing", ...common])).toBe(0);
     await cli(["store", "preview-listing", ...common, "--platform", "MAC_OS", "--screenshots", root]);

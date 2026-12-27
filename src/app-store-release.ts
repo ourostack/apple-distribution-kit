@@ -251,7 +251,9 @@ async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise
   if (repeats.length > 0) {
     throw new Error(`${build.version} (${build.number}) is ready but was not sent, because its listing shows the same picture twice: ${repeats.join("; ")}. Replace or remove one of each pair; then this works again.`);
   }
-  await submit(client, appId, platform, versionId);
+  await submit(client, appId, platform, versionId).catch((error: Error) => {
+    throw Object.assign(error, { message: withoutReviewDetails(error.message, listing.whole) });
+  });
   return {
     state: "submitted", version: build.version, build: build.number,
     ...(plain.length > 0 ? { plainWhatsNew: plain } : {}), ...(refused.length > 0 ? { takenOut: refused } : {}),

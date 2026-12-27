@@ -147,7 +147,7 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
         const own = optionValue(args, "--build-listings");
         const whole = args.includes("--whole-listing");
         if (whole && !listing) throw new Error("There is no listing file to send. Pass --listing with the app's listing file; the app-store action leaves it out when the file isn't there.");
-        const read = (file: string) => listingWords(JSON.parse(readFileSync(file, "utf8")), whole);
+        const read = (file: string) => listingWords(readListing(file), whole);
         const screenshots = optionValue(args, "--screenshots");
         const manifests = optionValue(args, "--privacy-manifests");
         const builds = optionValue(args, "--builds");
@@ -175,7 +175,7 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
           ...common,
           platform: (optionValue(args, "--platform") ?? "IOS") as ReviewPlatform,
           ...(screenshots !== undefined ? { screenshots } : {}),
-          ...listingWords(JSON.parse(readFileSync(optionValue(args, "--listing")!, "utf8")), true)
+          ...listingWords(readListing(optionValue(args, "--listing")!), true)
         });
         return { result, line: result.summary };
       });
@@ -880,4 +880,14 @@ function requireOptions<T>(
     values[name] = value;
   }
   return build(values);
+}
+
+/** Node's own message quotes the text around the mistake, which can be the demo password. */
+function readListing(file: string): Parameters<typeof listingWords>[0] {
+  const text = readFileSync(file, "utf8");
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`The listing file ${file} is not valid JSON.`);
+  }
 }
