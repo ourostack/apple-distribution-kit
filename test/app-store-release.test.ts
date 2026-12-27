@@ -132,7 +132,7 @@ describe("releaseToAppStore", () => {
     const groups = { TEAM: { internal: true, has: ["B1"] }, PALS: { internal: false, has: ["B2"] } };
     const waits: Store = { ...waitingFor("B1"), builds: [newer, older], groups };
     const fake = fakeStore(waits);
-    await expect(run(fake)).resolves.toMatchObject({ state: "under-review" });
+    await expect(run(fake)).resolves.toMatchObject({ state: "under-review", summary: expect.stringMatching(/left alone.* Internal testers now have 1\.0\.1 \(20\)\.$/) });
     // Quietly: Apple would otherwise tell every tester about each Mac build.
     expect(fake.writes).toEqual(["PATCH /v1/buildBetaDetails/BETA", "POST /v1/betaGroups/TEAM/relationships/builds"]);
     expect(fake.bodies).toMatchObject([{ attributes: { autoNotifyEnabled: false } }, [{ type: "builds", id: "B2" }]]);
@@ -142,7 +142,7 @@ describe("releaseToAppStore", () => {
       [{ ...waits, groups: { TEAM: { internal: true, all: true } } }, ["20"]], [{ ...waits, groups: { PALS: { internal: false } } }, ["20"]]
     ] as [Store, string[]][]) {
       const quiet = fakeStore(store);
-      await run(quiet, { builds });
+      expect((await run(quiet, { builds })).summary).not.toContain("testers");
       expect(quiet.writes).toEqual([]);
     }
   });

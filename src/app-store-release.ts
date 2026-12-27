@@ -134,9 +134,12 @@ export interface ReleaseInput {
 
 export async function releaseToAppStore(client: AppStoreConnectClient, input: ReleaseInput): Promise<AppStoreRelease> {
   // First, so people can try a build while an earlier version is with Apple. A problem here never holds up the public.
-  const problem = await giveToTesters(client, input).then(() => undefined, (error: Error) => error.message);
+  const { said, ...problem } = await giveToTesters(client, input).then(
+    (given) => ({ said: given ? ` Internal testers now have ${given}.` : "" }),
+    ({ message }: Error) => ({ said: ` Internal testers could not be given the newest build: ${message}`, notGivenToTesters: message })
+  );
   const release = await send(client, input);
-  return problem === undefined ? release : { ...release, notGivenToTesters: problem, summary: `${release.summary} Internal testers could not be given the newest build: ${problem}` };
+  return { ...release, ...problem, summary: release.summary + said };
 }
 
 async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise<AppStoreRelease> {
@@ -271,21 +274,22 @@ const mayGoPublic = (builds: readonly Build[], input: ReleaseInput) => builds.fi
  * Puts a build that no internal tester has into the app's internal TestFlight groups, without a notification. An iPhone
  * upload does this itself with testflight publish; a Mac upload stops once Apple has the build, so nobody could try it.
  */
-async function giveToTesters(client: AppStoreConnectClient, input: ReleaseInput): Promise<void> {
+async function giveToTesters(client: AppStoreConnectClient, input: ReleaseInput): Promise<string | undefined> {
   const { id: appId } = await findApp(client, input.bundleId);
-  const buildId = mayGoPublic(await readBuilds(client, appId, input.platform), input)?.id;
-  if (buildId === undefined) return;
+  const build = mayGoPublic(await readBuilds(client, appId, input.platform), input);
+  if (!build) return undefined;
   const internal = async (query: Record<string, string>) =>
     list(await client.get("/v1/betaGroups", { ...query, limit: "200" })).filter((group) => attributes(group).isInternalGroup === true);
   const groups = await internal({ "filter[app]": appId });
-  if (groups.length === 0 || groups.some((group) => attributes(group).hasAccessToAllBuilds === true)) return;
-  if ((await internal({ "filter[builds]": buildId })).length > 0) return;
-  const { data: detail } = (await client.get(`/v1/builds/${buildId}/buildBetaDetail`)) as { data: { id: string } };
-  if (attributes(detail).internalBuildState !== "READY_FOR_BETA_TESTING") return;
+  if (groups.length === 0 || groups.some((group) => attributes(group).hasAccessToAllBuilds === true)) return undefined;
+  if ((await internal({ "filter[builds]": build.id })).length > 0) return undefined;
+  const { data: detail } = (await client.get(`/v1/builds/${build.id}/buildBetaDetail`)) as { data: { id: string } };
+  if (attributes(detail).internalBuildState !== "READY_FOR_BETA_TESTING") return undefined;
   await patch(client, "buildBetaDetails", detail.id, { autoNotifyEnabled: false });
   for (const { id } of groups) {
-    await client.request({ method: "POST", path: `/v1/betaGroups/${String(id)}/relationships/builds`, body: { data: [{ type: "builds", id: buildId }] } });
+    await client.request({ method: "POST", path: `/v1/betaGroups/${String(id)}/relationships/builds`, body: { data: [{ type: "builds", id: build.id }] } });
   }
+  return `${build.version} (${build.number})`;
 }
 
 /** Takes a waiting version back so its build can change. Apple refuses once the review has started. */
