@@ -223,6 +223,7 @@ async function planPictures({ whole, screenshots: root }: ListingInput): Promise
 /**
  * Every new picture gets its place before any is uploaded, and old ones go only as Apple's 10 a set needs the room. So a run
  * that stops part way leaves unfinished pictures, which the next run sees, and either replaces or refuses to send.
+ * Only a set that is already full loses one old picture before the first new one has its place.
  */
 async function replacePictures(client: AppStoreConnectClient, { fetchPublic = fetch, sleep }: ListingInput, localizationId: string, set: PictureSet, old: readonly JsonRecord[]): Promise<void> {
   set.deleted = old.map(({ id }) => id);
