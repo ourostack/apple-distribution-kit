@@ -206,12 +206,14 @@ beta app review details/submissions, and build beta notifications.
 
 Set this up with an iPhone or iPad app's first build, so nobody ever has to send one by hand. Every change to the app that passes its checks on main goes to its internal TestFlight testers by itself, with the version and build number worked out, and a commit is never sent twice.
 
-Four things come first:
+It needs no `apple-distribution.json` and no script of the app's own. These come first, or its runs fail:
 
-1. The app exists in App Store Connect, with an internal TestFlight group that has its testers, and its `Info.plist` has `ITSAppUsesNonExemptEncryption`.
-2. The app's target has `DEVELOPMENT_TEAM` and `MARKETING_VERSION`, and its UI tests have an [Ouro Feel](https://github.com/ourostack/ouro-ui-apple/blob/main/docs/ouro-feel/README.md) test.
-3. The app's own checks run on every push to main, in a workflow file such as `ci.yml`.
-4. The repository has the App Store Connect key as three secrets: `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID` and `APP_STORE_CONNECT_API_KEY_BASE64`.
+1. The app has its record in App Store Connect, with an internal TestFlight group that has its testers.
+2. The app has an icon, and its `Info.plist` has `ITSAppUsesNonExemptEncryption`.
+3. The app's target has `DEVELOPMENT_TEAM` and `MARKETING_VERSION`. The `Info.plist` of the app and of each extension has `$(MARKETING_VERSION)` as `CFBundleShortVersionString` and `$(CURRENT_PROJECT_VERSION)` as `CFBundleVersion`. XcodeGen writes `1.0` and `1` unless `project.yml` says so under `info: properties:`, and then Apple would refuse the second build.
+4. The app's UI tests have an [Ouro Feel](https://github.com/ourostack/ouro-ui-apple/blob/main/docs/ouro-feel/README.md) test.
+5. The app's own checks run on every push to main, in a workflow file such as `ci.yml`.
+6. The repository has the App Store Connect key as three secrets: `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID` and `APP_STORE_CONNECT_API_KEY_BASE64`. It can also use the `xcode-27` Mac, or names another Mac with Xcode 27.1 or newer as `runner`.
 
 Then add `.github/workflows/testflight.yml`. Under `workflows:` goes the `name:` of the checks' workflow, and under `checks:` its file:
 
@@ -231,8 +233,8 @@ jobs:
       bundle-id: app.example
       project: Example.xcodeproj
       scheme: Example
-      feel-tests: ExampleUITests/FeelUITests
-      app: Example ExampleWidget project.yml # what the app is built from
+      feel-tests: ExampleUITests/FeelUITests # a test target and class
+      app: Example ExampleWidget project.yml # every folder and file the app is built from: a change in one left out sends nothing
       checks: ci.yml
       prepare: xcodegen generate # leave this out when the project is in git
     secrets:
@@ -246,7 +248,7 @@ jobs:
 - **Testers** get no notification for each build. TestFlight shows them the newest.
 - **A failure** is tried once more within the hour, and then waits for the next change to the app. Running the workflow by hand tries it again.
 - **To hold builds on purpose**, put the reason in `distribution/testflight-held.txt`. Delete the file to go on.
-- **To try a change to signing** in a pull request, call the workflow with `send: false`. It signs that commit as a release does and sends nothing.
+- **To try a change to signing** in a pull request, call the workflow with `send: false`. It signs that commit as a release does and sends nothing. The app needs its App Store Connect record for that too.
 - **What's out:** a commit whose build testers have carries the tag `testflight/<build>` and the status "Build <build> is on TestFlight". The next section sends those builds to the App Store.
 
 A Mac app, or an app in a workspace, isn't covered yet: write its workflow with the commands in "TestFlight Lane".
@@ -267,7 +269,8 @@ The workflow in "Every green change reaches testers" does the first two. An app 
    ```
 3. **You know its `name:`**, for `workflows:` below.
 
-Then add `.github/workflows/app-store.yml`:
+Then add `.github/workflows/app-store.yml`. It can be there from the start: it sends nothing until Apple has approved a first version, but it needs the app's record and the key.
+
 
 ```yaml
 name: App Store

@@ -23,6 +23,12 @@ if [[ -n "${TESTED_PACKAGES:-}" ]]; then sh "$TESTED_PACKAGES" use "$PROJECT"; p
 xcodebuild archive -quiet -project "$PROJECT" -scheme "$SCHEME" -destination 'generic/platform=iOS' -archivePath "$out/app.xcarchive" \
   ${packages[@]+"${packages[@]}"} CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build"
 [[ -z "${TESTED_PACKAGES:-}" ]] || sh "$TESTED_PACKAGES" check "$PROJECT"
+# An Info.plist with a number of its own would send every build under that number, and Apple refuses the second. An
+# extension has to match its app too.
+find "$out/app.xcarchive/Products/Applications" \( -name '*.app' -o -name '*.appex' \) | while IFS= read -r bundle; do
+  has="$(plutil -extract CFBundleShortVersionString raw -o - "$bundle/Info.plist") ($(plutil -extract CFBundleVersion raw -o - "$bundle/Info.plist"))"
+  [[ "$has" == "$version ($build)" ]] || { echo "::error::$(basename "$bundle") is $has, not $version ($build). In its Info.plist, set CFBundleShortVersionString to \$(MARKETING_VERSION) and CFBundleVersion to \$(CURRENT_PROJECT_VERSION)."; exit 1; }
+done
 # An unsigned archive has lost its entitlements, and the export signs only what it finds there.
 node "$kit/testflight/lane.mjs" entitlements "$out/settings.json" "$out/app.xcarchive/Products/Applications"
 
