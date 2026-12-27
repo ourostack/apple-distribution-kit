@@ -4,9 +4,11 @@
 //   number                            the next build number
 //   entitlements <settings> <folder>  puts back what an unsigned archive lost
 //   out <build>                       waits for Apple, gives the build to the app's internal testers, and marks its commit
+//   ended                             says on the commit why a try didn't get out: something failed, or it got no answer
 //   tags                              adds to this clone the testflight/ tags GitHub refused, for app-store/action.yml
 // Each try leaves a "TestFlight" status on its commit, and a build that's out leaves the tag testflight/<build> too.
 // GitHub can refuse the tag on a commit behind main, so the status is what counts.
+// A run that sent nothing says which kind it was in a notice's title. ourostack/.github's tools/waiting/waiting.mjs has the words.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +22,17 @@ const run = (command, ...args) => execFileSync(command, args, { encoding: "utf8"
 const gh = (...args) => JSON.parse(run("gh", "api", ...args));
 const repo = process.env.GITHUB_REPOSITORY;
 const tell = (text) => { console.log(text); appendFileSync(process.env.GITHUB_STEP_SUMMARY ?? "/dev/null", `${text}\n`); };
+/** Says in a notice, which GitHub shows on the run and gives by API, what kind of run this was. */
+const call = (kind, text) => { tell(text); console.log(`::notice title=${kind}::${text.replace(/\s+/g, " ")}`); };
+
+/**
+ * What failed in a run that sent nothing, or nothing if it got no answer: a job whose Mac never came has no steps, and one
+ * made after that only passes it on.
+ */
+export function whatFailed(jobs) {
+  const lost = jobs.filter(({ conclusion, steps }) => conclusion === "cancelled" && !steps?.length).map((job) => job.completed_at).sort()[0];
+  return jobs.find(({ conclusion, steps, created_at }) => ["failure", "timed_out"].includes(conclusion) && steps?.length && !(lost && created_at >= lost))?.name;
+}
 
 /**
  * The newest commit of main whose checks all passed, when its app differs from the last build that went out.
@@ -87,7 +100,7 @@ async function until(what, ask) {
 
 const does = {
   pick() {
-    if (existsSync(HELD)) return tell(`No build: ${HELD} holds them. ${readFileSync(HELD, "utf8").trim()}`);
+    if (existsSync(HELD)) return call("Nothing to do", `No build: ${HELD} holds them. ${readFileSync(HELD, "utf8").trim()}`);
     const byHand = process.env.GITHUB_EVENT_NAME === "workflow_dispatch";
     const commits = run("git", "rev-list", "--first-parent", "-n", "300", "HEAD").split("\n");
     const green = process.env.CHECKS.split(/\s+/).filter(Boolean).map((file) =>
@@ -98,10 +111,18 @@ const does = {
       // Counted when a try starts, so one whose Mac died counts too.
       tries: (sha) => (byHand ? 0 : gh(`repos/${repo}/commits/${sha}/statuses?per_page=100`).filter(({ context, state }) => context === "TestFlight" && state === "pending").length)
     });
-    if (!sha) return tell(`No build: ${why}.`);
+    if (!sha) return call("Nothing to do", `No build: ${why}.`);
     status(sha, "pending", "On its way to TestFlight");
     appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\n`);
     tell(`Sending ${sha}: ${why}.`);
+  },
+  ended(sha) {
+    // The build may be out although a later step failed, and then its commit goes on saying so.
+    if (gh(`repos/${repo}/commits/${sha}/statuses?per_page=100`).find(({ context }) => context === "TestFlight")?.state === "success") return;
+    const failed = whatFailed(gh(`repos/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}/jobs?per_page=100`).jobs);
+    if (failed) return status(sha, "failure", `Not sent: ${failed} failed`.slice(0, 140));
+    status(sha, "error", "Not sent: no Mac came, or it was stopped");
+    call("No answer", `${sha} wasn't sent: no Mac came, or the run was stopped. Nothing failed.`);
   },
   tags() {
     for (const [sha, build] of markedBuilds(run("git", "rev-parse", process.env.MAIN))) {

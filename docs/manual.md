@@ -247,6 +247,7 @@ jobs:
 - **Signing** needs no certificate or profile of yours: Apple signs with the team's cloud-managed certificate. The app's entitlements go along, and so do its extensions' own. The run fails if signing made a certificate.
 - **Testers** get no notification for each build. TestFlight shows them the newest. What they read under What to Test is `distribution/what-to-test.txt`, sent with every build in the app's main language. Say what to try, and leave the build number out, because it goes with the next ones too.
 - **A failure** is tried once more within the hour, and then waits for the next change to the app. Running the workflow by hand tries it again.
+- **What each run came to** is on the commit it tried, as the status "TestFlight": the build testers have, what failed, or that no Mac came and nothing was tested. A run with nothing to send has a notice, "Nothing to do", that says why.
 - **To hold builds on purpose**, put the reason in `distribution/testflight-held.txt`. Delete the file to go on.
 - **To try a change to signing** in a pull request, call the workflow with `send: false`. It signs that commit as a release does and sends nothing. The app needs its App Store Connect record for that too.
 - **What's out:** a commit whose build testers have carries the tag `testflight/<build>` and the status "Build <build> is on TestFlight". The next section sends those builds to the App Store.

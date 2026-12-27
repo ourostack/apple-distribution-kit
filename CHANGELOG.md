@@ -9,6 +9,7 @@
 
 ## Unreleased
 
+- The shared TestFlight workflow says on the commit why a build didn't go out: what failed, or that no Mac came. Before, the commit went on saying "On its way to TestFlight". A run with nothing to send says so in a notice titled "Nothing to do".
 - The shared TestFlight workflow sends `distribution/what-to-test.txt` with each build as What to Test. Without it, testers were handed a build and not told what to try.
 - A shared TestFlight workflow, `.github/workflows/testflight.yml`: an iPhone or iPad app calls it, and from its first build every change that passes its checks on main reaches its testers by itself. Four apps had each written their own, and a new app started with none, so its merged changes waited for someone to send them. See the manual, "Every green change reaches testers".
 - `xcode run --kind altool-upload --platform ios` goes by each phone's newest Ouro Feel result on the commit. Before, a phone check that failed once blocked that commit for good, even after a newer run passed, and a Poopalz build was refused for a test Mac that had lost its connection. The log still names the older failure, because it can be a fault that comes and goes.
