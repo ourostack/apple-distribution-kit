@@ -21,12 +21,18 @@ export type DeveloperErrorCode =
   | DeveloperLifecycleErrorCode;
 export type DeveloperLifecycleErrorCode =
   | "invalid_plan" | "stale_plan" | "resource_mismatch" | "resource_exists"
-  | "scope_mismatch" | "operation_pending" | "invalid_operation" | "unsafe_output";
+  | "scope_mismatch" | "operation_pending" | "invalid_operation" | "unsafe_output" | "key_limit";
+
+const EXPLANATIONS: Partial<Record<DeveloperErrorCode, string>> = {
+  sign_in_required: "You are signed out of Apple Developer.",
+  session_expired: "The saved Apple Developer session has expired, so you are signed out.",
+  key_limit: "The team already has as many keys of this kind as Apple allows. Revoke one that nothing uses, then plan again under a new name."
+};
 
 export class DeveloperError extends Error {
   readonly requiresHuman?: RequiresHuman;
-  constructor(readonly code: DeveloperErrorCode) {
-    super(`Developer operation failed (${code}).`);
+  constructor(readonly code: DeveloperErrorCode, detail = EXPLANATIONS[code]) {
+    super(`Developer operation failed (${code}).${detail ? ` ${detail}` : ""}`);
     this.name = "DeveloperError";
     if (code === "session_expired" || code === "sign_in_required") {
       this.requiresHuman = createRequiresHuman({

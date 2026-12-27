@@ -16,6 +16,8 @@ import { canonical, digest, validHash, uuid, directory, safeBoundary,
   saveOperation as savePrivateOperation, allOperations as allPrivateOperations } from "./developer-private-operations.js";
 
 const SIWA = "APPLE_ID_AUTH_KEY_CONFIGURATION";
+const APNS = "U27F4V844T";
+const APNS_ENVIRONMENTS = ["prod", "sandbox", "all"];
 type Action = "create" | "revoke" | "download";
 type ApiVersion = "legacy" | "v2";
 export interface DeveloperKeyScope {
@@ -25,35 +27,48 @@ export interface DeveloperKeyScope {
   planFile: string;
   fetch?: typeof globalThis.fetch;
 }
-export type DeveloperKeyPlanOptions = DeveloperKeyScope & {
-  primaryAppId: string;
-  primaryAppIdentifier: string;
-} & (
+/**
+ * What a key is for: Sign in with Apple when `service` is left out, or push notifications. A push key's
+ * `environment` is Apple's own (`prod`, `sandbox` or `all`), and only a whole-team key can have `all`.
+ */
+export type DeveloperKeyTarget =
+  { service?: never; scope?: never; primaryAppId: string; primaryAppIdentifier: string } |
+  { service: "apns"; scope: "app"; primaryAppId: string; primaryAppIdentifier: string } |
+  { service: "apns"; scope: "team"; primaryAppId?: never; primaryAppIdentifier?: never };
+export type DeveloperKeyPlanOptions = DeveloperKeyScope & DeveloperKeyTarget & (
   { action: "create"; keyName: string } |
   { action: "revoke"; keyId: string } |
   { action: "download"; keyId: string; output: string }
 );
-interface Primary {
-  primaryAppId: string;
-  primaryAppIdentifier: string;
+/** The stored form of a target. Sign in with Apple records carry no service or scope, as they always have. */
+interface Target {
+  service?: "apns";
+  scope?: "app" | "team";
+  primaryAppId?: string;
+  primaryAppIdentifier?: string;
 }
+type BoundTarget = Target & { teamId: string; environment: string };
 interface Binding {
   keyId: string;
   keyName: string;
   canDownload: boolean;
   canRevoke: boolean;
-  serviceId: typeof SIWA;
-  primaryAppId: string;
-  primaryIdentifier: string;
-  primaryType: "bundle";
-  musicKitEnabled: boolean;
-  shazamKitEnabled: boolean;
-  musicFeedEnabled: boolean;
+  serviceId: typeof SIWA | typeof APNS;
+  scope?: "app" | "team";
+  environment?: string;
+  primaryAppId?: string;
+  primaryIdentifier?: string;
+  primaryType?: "bundle";
+  musicKitEnabled?: boolean;
+  shazamKitEnabled?: boolean;
+  musicFeedEnabled?: boolean;
 }
 type CreationPayload =
   { teamId: string; name: string; serviceConfigurations: { APPLE_ID_AUTH_KEY_CONFIGURATION: string[] } } |
-  { teamId: string; name: string; serviceConfigurationsRequests: { serviceId: typeof SIWA; isNew: true; identifiers: { bundle: string[] } }[] };
-interface Plan extends Primary {
+  { teamId: string; name: string; serviceConfigurationsRequests: { serviceId: typeof SIWA; isNew: true; identifiers: { bundle: string[] } }[] } |
+  { teamId: string; name: string; serviceConfigurationsRequests: { serviceId: typeof APNS; isNew: true;
+    identifiers: { bundle?: string[] }; environment: string; scope: "topic" | "team" }[] };
+interface Plan extends Target {
   version: 1;
   operationId: string;
   action: Action;
@@ -67,14 +82,12 @@ interface Plan extends Primary {
   creationPayload?: CreationPayload;
   hash: string;
 }
-export interface DeveloperKeyPlanSummary {
+export interface DeveloperKeyPlanSummary extends Target {
   version: 1;
   operationId: string;
   action: Action;
   teamId: string;
   environment: string;
-  primaryAppId: string;
-  primaryAppIdentifier: string;
   keyName: string;
   keyId?: string;
   planHash: string;
@@ -85,7 +98,7 @@ export interface DeveloperKeyReceipt extends DeveloperKeyPlanSummary {
   errorCode?: DeveloperError["code"];
   requiresHuman?: RequiresHuman;
 }
-interface Operation {
+interface Operation extends Target {
   version: 1;
   operationId: string;
   planHash: string;
@@ -95,8 +108,6 @@ interface Operation {
   action: Action;
   keyName: string;
   keyId?: string;
-  primaryAppId: string;
-  primaryAppIdentifier: string;
   resource: string;
   state: "pending" | "uncertain" | "completed";
   recoveryFile?: string;
@@ -107,10 +118,41 @@ interface Operation {
 function text(value: unknown, max = 256): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
 }
-function validatePrimary(value: Primary, teamId: string): void {
+function validatePrimary(value: Target, teamId: string): void {
   validateDeveloperId(value.primaryAppId);
   if (!text(value.primaryAppIdentifier, 255) || !/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(value.primaryAppIdentifier) ||
     value.primaryAppIdentifier.startsWith(`${teamId}.`)) throw new DeveloperError("invalid_arguments");
+}
+export function validateKeyTarget(target: Target, teamId: string, environment: string): void {
+  if (target.service === undefined) {
+    if (target.scope !== undefined) throw new DeveloperError("invalid_arguments", "Only a push key has a scope.");
+    return validatePrimary(target, teamId);
+  }
+  if (target.service !== "apns") throw new DeveloperError("invalid_arguments");
+  if (!APNS_ENVIRONMENTS.includes(environment)) {
+    throw new DeveloperError("invalid_arguments", "A push key's environment is prod, sandbox or all.");
+  }
+  if (target.scope === "team") {
+    if (target.primaryAppId !== undefined || target.primaryAppIdentifier !== undefined) {
+      throw new DeveloperError("invalid_arguments", "A push key for the whole team takes no primary app.");
+    }
+    return;
+  }
+  if (target.scope !== "app") throw new DeveloperError("invalid_arguments");
+  if (environment === "all") {
+    throw new DeveloperError("invalid_arguments", "Apple makes a push key for one app work in one environment. " +
+      "Plan one key for prod and one for sandbox, or one key with scope team that can notify every app the team has.");
+  }
+  if (target.primaryAppId === undefined || target.primaryAppIdentifier === undefined) {
+    throw new DeveloperError("invalid_arguments", "A push key for one app needs that app's primary app id and identifier.");
+  }
+  validatePrimary(target, teamId);
+}
+function targetOf(value: Target): Target {
+  return {
+    ...(value.service ? { service: value.service, scope: value.scope! } : {}),
+    ...(value.primaryAppId ? { primaryAppId: value.primaryAppId, primaryAppIdentifier: value.primaryAppIdentifier! } : {})
+  };
 }
 function validateScope(options: DeveloperKeyScope): void {
   assertDeveloperPlatform();
@@ -124,9 +166,9 @@ function exactOptions(options: object, allowed: string[]): void {
 const scopeFields = ["teamId", "environment", "sessionFile", "planFile", "fetch"];
 function validatePlanOptions(options: DeveloperKeyPlanOptions): void {
   validateScope(options);
-  validatePrimary(options, options.teamId);
+  validateKeyTarget(options, options.teamId, options.environment);
   if (!["create", "revoke", "download"].includes(options.action)) throw new DeveloperError("invalid_arguments");
-  exactOptions(options, [...scopeFields, "primaryAppId", "primaryAppIdentifier", "action",
+  exactOptions(options, [...scopeFields, "service", "scope", "primaryAppId", "primaryAppIdentifier", "action",
     ...(options.action === "create" ? ["keyName"] : options.action === "revoke" ? ["keyId"] : ["keyId", "output"])]);
   if (options.action === "create") {
     if (!text(options.keyName) || options.keyName.trim() !== options.keyName) throw new DeveloperError("invalid_arguments");
@@ -135,7 +177,14 @@ function validatePlanOptions(options: DeveloperKeyPlanOptions): void {
     if (options.action === "download" && !text(options.output, 4096)) throw new DeveloperError("invalid_arguments");
   }
 }
-function payload(teamId: string, name: string, primaryAppId: string, version: ApiVersion): CreationPayload {
+function payload(target: BoundTarget, name: string, version: ApiVersion): CreationPayload {
+  const { teamId, environment } = target;
+  if (target.service) {
+    const app = target.scope === "app";
+    return { teamId, name, serviceConfigurationsRequests: [{ serviceId: APNS, isNew: true, environment,
+      identifiers: app ? { bundle: [target.primaryAppId!] } : {}, scope: app ? "topic" : "team" }] };
+  }
+  const primaryAppId = target.primaryAppId!;
   return version === "v2" ?
     { teamId, name, serviceConfigurationsRequests: [{ serviceId: SIWA, isNew: true, identifiers: { bundle: [primaryAppId] } }] } :
     { teamId, name, serviceConfigurations: { APPLE_ID_AUTH_KEY_CONFIGURATION: [primaryAppId] } };
@@ -143,8 +192,7 @@ function payload(teamId: string, name: string, primaryAppId: string, version: Ap
 function summary(plan: Plan): DeveloperKeyPlanSummary {
   return {
     version: 1, operationId: plan.operationId, action: plan.action, teamId: plan.teamId, environment: plan.environment,
-    primaryAppId: plan.primaryAppId, primaryAppIdentifier: plan.primaryAppIdentifier,
-    keyName: plan.keyName, ...(plan.keyId ? { keyId: plan.keyId } : {}), planHash: plan.hash
+    ...targetOf(plan), keyName: plan.keyName, ...(plan.keyId ? { keyId: plan.keyId } : {}), planHash: plan.hash
   };
 }
 function receipt(plan: Plan, state: "completed" | "uncertain", fields: { keyId?: string; sha256?: string } = {}): DeveloperKeyReceipt {
@@ -161,19 +209,19 @@ function readPlan(options: DeveloperKeyScope): Plan {
       !validHash(raw.hash) || !validHash(raw.fingerprint) || !text(raw.keyName) ||
       !["create", "revoke", "download"].includes(String(raw.action))) throw new DeveloperError("invalid_plan");
     const action = raw.action as Action;
-    const primary = { primaryAppId: String(raw.primaryAppId), primaryAppIdentifier: String(raw.primaryAppIdentifier) };
+    const target = targetOf(raw as unknown as Target);
     const base = { teamId: String(raw.teamId), environment: String(raw.environment), sessionFile: options.sessionFile, planFile: options.planFile };
-    const input: DeveloperKeyPlanOptions = { ...base, ...primary,
+    const input = { ...base, ...target,
       ...(action === "create" ? { action, keyName: raw.keyName } :
         action === "revoke" ? { action, keyId: String(raw.keyId) } : { action, keyId: String(raw.keyId), output: String(raw.output) })
-    };
+    } as DeveloperKeyPlanOptions;
     validatePlanOptions(input);
     const normalized: Omit<Plan, "hash"> = {
       version: 1, operationId: raw.operationId, action, teamId: base.teamId, environment: base.environment,
-      ...primary, keyName: raw.keyName, fingerprint: raw.fingerprint,
+      ...target, keyName: raw.keyName, fingerprint: raw.fingerprint,
       ...(action === "create" ? {
         apiVersion: raw.apiVersion === "v2" ? "v2" : "legacy",
-        creationPayload: payload(base.teamId, raw.keyName, primary.primaryAppId, raw.apiVersion === "v2" ? "v2" : "legacy")
+        creationPayload: payload({ ...base, ...target }, raw.keyName, raw.apiVersion === "v2" ? "v2" : "legacy")
       } : { keyId: String(raw.keyId), ...(action === "download" ? { output: resolve(String(raw.output)) } : {}) })
     };
     if (action === "create" && raw.apiVersion !== "legacy" && raw.apiVersion !== "v2") throw new DeveloperError("invalid_plan");
@@ -191,7 +239,8 @@ function transport(options: DeveloperKeyScope): DeveloperTransport {
   const session = loadDeveloperSession(options);
   return createDeveloperTransport({ teamId: options.teamId, session, ...(options.fetch ? { fetch: options.fetch } : {}) });
 }
-async function primaryRead(t: DeveloperTransport, scope: Primary & { teamId: string }): Promise<void> {
+async function primaryRead(t: DeveloperTransport, scope: BoundTarget): Promise<void> {
+  if (!scope.primaryAppId) return;
   const response = await t.request(`bundle:${scope.primaryAppId}`, { json: { teamId: scope.teamId } });
   const { data } = response;
   if (!record(data) || !record(data.data) || data.data.type !== "bundleIds" || data.data.id !== scope.primaryAppId ||
@@ -248,7 +297,15 @@ async function versionRead(t: DeveloperTransport): Promise<ApiVersion> {
   response.accept();
   return enhanced ? "v2" : "legacy";
 }
-async function bindingRead(t: DeveloperTransport, scope: Primary & { teamId: string }, keyId: string): Promise<Binding> {
+/** A push key asks for an environment and a scope, which only Apple's v2 creation call takes. */
+async function creationVersion(t: DeveloperTransport, target: Target): Promise<ApiVersion> {
+  const version = await versionRead(t);
+  if (target.service && version !== "v2") {
+    throw new DeveloperError("permission_denied", "This account can't make a push key for a chosen environment and scope.");
+  }
+  return version;
+}
+async function bindingRead(t: DeveloperTransport, scope: BoundTarget, keyId: string): Promise<Binding> {
   const response = await t.request("account/auth/key/get", { fields: { keyId } });
   const { data } = response;
   if (!record(data) || !Array.isArray(data.keys) || data.keys.length !== 1) throw new DeveloperError("resource_mismatch");
@@ -257,26 +314,34 @@ async function bindingRead(t: DeveloperTransport, scope: Primary & { teamId: str
     typeof key.canDownload !== "boolean" || typeof key.canRevoke !== "boolean" ||
     !Array.isArray(key.services) || key.services.length !== 1) throw new DeveloperError("resource_mismatch");
   const service: unknown = key.services[0];
-  if (!record(service) || service.id !== SIWA || !text(service.name) || !Array.isArray(service.relatedKeys) ||
-    !Array.isArray(service.configurations) || service.configurations.length !== 1) throw new DeveloperError("resource_mismatch");
+  if (!record(service) || service.id !== (scope.service ? APNS : SIWA) || !text(service.name) ||
+    !Array.isArray(service.relatedKeys) || service.relatedKeys.length !== 0 || !Array.isArray(service.configurations) ||
+    service.configurations.length !== (scope.primaryAppId ? 1 : 0)) throw new DeveloperError("resource_mismatch");
+  if (scope.service && (service.environment !== scope.environment ||
+    service.scope !== (scope.scope === "app" ? "topic" : "team"))) throw new DeveloperError("resource_mismatch");
+  const found = { keyId, keyName: key.keyName, canDownload: key.canDownload, canRevoke: key.canRevoke,
+    ...(scope.service ? { serviceId: APNS, scope: scope.scope!, environment: scope.environment } as const : { serviceId: SIWA } as const) };
+  if (!scope.primaryAppId) {
+    response.accept();
+    return found;
+  }
   const config: unknown = service.configurations[0];
   if (!record(config) || config.id !== scope.primaryAppId ||
     config.identifier !== `${scope.teamId}.${scope.primaryAppIdentifier}` || config.type !== "bundle" ||
     !text(config.name) || typeof config.musicKitEnabled !== "boolean" ||
     typeof config.shazamKitEnabled !== "boolean" || typeof config.musicFeedEnabled !== "boolean") throw new DeveloperError("resource_mismatch");
-  // Extra capability flags are an unexpected multi-purpose configuration, even within the SIWA service.
-  if (config.musicKitEnabled || config.shazamKitEnabled || config.musicFeedEnabled || service.relatedKeys.length !== 0) {
+  // Extra capability flags are an unexpected multi-purpose configuration, even within one service.
+  if (config.musicKitEnabled || config.shazamKitEnabled || config.musicFeedEnabled) {
     throw new DeveloperError("resource_mismatch");
   }
   response.accept();
   return {
-    keyId, keyName: key.keyName, canDownload: key.canDownload, canRevoke: key.canRevoke,
-    serviceId: SIWA, primaryAppId: scope.primaryAppId, primaryIdentifier: `${scope.teamId}.${scope.primaryAppIdentifier}`,
+    ...found, primaryAppId: scope.primaryAppId, primaryIdentifier: `${scope.teamId}.${scope.primaryAppIdentifier}`,
     primaryType: "bundle", musicKitEnabled: false, shazamKitEnabled: false, musicFeedEnabled: false
   };
 }
-function fingerprint(scope: Primary & { teamId: string }, binding?: Binding, version?: ApiVersion): string {
-  return digest({ teamId: scope.teamId, primaryAppId: scope.primaryAppId, primaryAppIdentifier: scope.primaryAppIdentifier,
+function fingerprint(scope: BoundTarget, binding?: Binding, version?: ApiVersion): string {
+  return digest({ teamId: scope.teamId, ...targetOf(scope),
     ...(binding ? { binding } : {}), ...(version ? { apiVersion: version } : {}) });
 }
 function resource(action: Action, keyName: string, keyId?: string): string {
@@ -288,7 +353,7 @@ const safeErrorCodes = new Set<DeveloperError["code"]>([
   "unsupported_platform", "agreement_required", "team_mismatch", "session_expired", "sign_in_required",
   "permission_denied", "redirect_rejected", "network_error", "http_error", "apple_error", "invalid_response",
   "pagination_non_progress", "pagination_limit", "invalid_plan", "stale_plan", "resource_mismatch",
-  "resource_exists", "scope_mismatch", "operation_pending", "invalid_operation", "unsafe_output"
+  "resource_exists", "scope_mismatch", "operation_pending", "invalid_operation", "unsafe_output", "key_limit"
 ]);
 function operationReceipt(raw: unknown, op: Omit<Operation, "receipt" | "integrity">): DeveloperKeyReceipt {
   if (!record(raw) || raw.state !== op.state || (op.state !== "completed" && op.state !== "uncertain")) {
@@ -296,7 +361,7 @@ function operationReceipt(raw: unknown, op: Omit<Operation, "receipt" | "integri
   }
   const value: DeveloperKeyReceipt = {
     version: 1, operationId: op.operationId, action: op.action, teamId: op.teamId, environment: op.environment,
-    primaryAppId: op.primaryAppId, primaryAppIdentifier: op.primaryAppIdentifier, keyName: op.keyName,
+    ...targetOf(op), keyName: op.keyName,
     planHash: op.planHash, state: op.state
   };
   if (op.action === "create" && op.state === "completed") {
@@ -324,18 +389,18 @@ function readOperation(file: string, teamId: string): Operation {
     !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(raw.environment) ||
     !["pending", "uncertain", "completed"].includes(String(raw.state)) ||
     !["create", "revoke", "download"].includes(String(raw.action)) ||
-    typeof raw.primaryAppId !== "string" || typeof raw.primaryAppIdentifier !== "string") throw new DeveloperError("invalid_operation");
+    (raw.scope !== "team" && (typeof raw.primaryAppId !== "string" || typeof raw.primaryAppIdentifier !== "string"))) throw new DeveloperError("invalid_operation");
   const { integrity, ...contents } = raw;
   if (digest(contents) !== integrity || raw.resource !== resource(raw.action as Action, raw.keyName, typeof raw.keyId === "string" ? raw.keyId : undefined)) {
     throw new DeveloperError("invalid_operation");
   }
-  validatePrimary({ primaryAppId: raw.primaryAppId, primaryAppIdentifier: raw.primaryAppIdentifier }, teamId);
+  validateKeyTarget(raw as unknown as Target, teamId, raw.environment);
   if (raw.keyId !== undefined) validateDeveloperId(raw.keyId);
   if (raw.action !== "create" && raw.keyId === undefined) throw new DeveloperError("invalid_operation");
   if (raw.action === "create" && raw.keyId !== undefined) throw new DeveloperError("invalid_operation");
   if (resolve(file) !== operationFile(dirname(resolve(file)), raw.operationId)) throw new DeveloperError("invalid_operation");
   if (Object.keys(raw).some(k => !["version", "operationId", "planHash", "planFile", "teamId", "environment", "action",
-    "keyName", "keyId", "primaryAppId", "primaryAppIdentifier", "resource", "state", "recoveryFile", "receipt", "integrity"].includes(k))) {
+    "keyName", "keyId", "service", "scope", "primaryAppId", "primaryAppIdentifier", "resource", "state", "recoveryFile", "receipt", "integrity"].includes(k))) {
     throw new DeveloperError("invalid_operation");
   }
   if (raw.recoveryFile !== undefined &&
@@ -391,7 +456,7 @@ async function planKey(options: DeveloperKeyPlanOptions): Promise<DeveloperKeyPl
       checkPending(dir, { ...options, keyName: name });
       if (inventory.keys.some(k => k.keyName === name)) throw new DeveloperError("resource_exists");
       await checkPriorCreation(dir, { teamId: options.teamId, keyName: name }, inventory.keys);
-      version = await versionRead(t);
+      version = await creationVersion(t, options);
     } else {
       binding = await bindingRead(t, options, options.keyId);
       name = binding.keyName;
@@ -400,9 +465,9 @@ async function planKey(options: DeveloperKeyPlanOptions): Promise<DeveloperKeyPl
     }
     const contents: Omit<Plan, "hash"> = {
       version: 1, operationId: randomUUID(), action: options.action, teamId: options.teamId,
-      environment: options.environment, primaryAppId: options.primaryAppId, primaryAppIdentifier: options.primaryAppIdentifier,
+      environment: options.environment, ...targetOf(options),
       keyName: name, fingerprint: fingerprint(options, binding, version),
-      ...(options.action === "create" ? { apiVersion: version!, creationPayload: payload(options.teamId, name, options.primaryAppId, version!) } :
+      ...(options.action === "create" ? { apiVersion: version!, creationPayload: payload(options, name, version!) } :
         { keyId: options.keyId, ...(options.action === "download" ? { output: resolve(options.output) } : {}) })
     };
     const plan: Plan = { ...contents, hash: digest(contents) };
@@ -465,7 +530,7 @@ function existingOperation(dir: string, plan: Plan): Operation | undefined {
   const op = readOperation(file, plan.teamId);
   if (op.planHash !== plan.hash || op.action !== plan.action || op.environment !== plan.environment ||
     op.keyName !== plan.keyName || op.keyId !== plan.keyId ||
-    op.primaryAppId !== plan.primaryAppId || op.primaryAppIdentifier !== plan.primaryAppIdentifier) {
+    canonical(targetOf(op)) !== canonical(targetOf(plan))) {
     throw new DeveloperError("invalid_operation");
   }
   return op;
@@ -490,7 +555,7 @@ async function applyKey(options: DeveloperKeyScope): Promise<DeveloperKeyReceipt
     const t = transport(options);
     await primaryRead(t, plan);
     if (plan.action === "create") {
-      if (await versionRead(t) !== plan.apiVersion) throw new DeveloperError("stale_plan");
+      if (await creationVersion(t, plan) !== plan.apiVersion) throw new DeveloperError("stale_plan");
       if (fingerprint(plan, undefined, plan.apiVersion) !== plan.fingerprint) throw new DeveloperError("stale_plan");
     } else {
       const binding = await bindingRead(t, plan, plan.keyId!);
@@ -513,7 +578,7 @@ async function applyKey(options: DeveloperKeyScope): Promise<DeveloperKeyReceipt
       version: 1, operationId: plan.operationId, planHash: plan.hash, planFile: resolve(options.planFile),
       teamId: plan.teamId, environment: plan.environment, action: plan.action,
       keyName: plan.keyName, ...(plan.keyId ? { keyId: plan.keyId } : {}),
-      primaryAppId: plan.primaryAppId, primaryAppIdentifier: plan.primaryAppIdentifier,
+      ...targetOf(plan),
       resource: resource(plan.action, plan.keyName, plan.keyId), state: "pending",
       ...(recovery ? { recoveryFile: recovery.path } : {})
     };

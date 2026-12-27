@@ -3,7 +3,8 @@ import { createDeveloperClient } from "./developer.js";
 import { assertDeveloperPlatform, DeveloperError, importDeveloperSession, loadDeveloperSession, readDeveloperPrivateInput, validateDeveloperId } from "./developer-session.js";
 import type { CliIo } from "./cli-core.js";
 import { EXIT } from "./exit-codes.js";
-import { planDeveloperKey, applyDeveloperKey, reconcileDeveloperKey, type DeveloperKeyPlanOptions } from "./developer-keys.js";
+import { planDeveloperKey, applyDeveloperKey, reconcileDeveloperKey, validateKeyTarget,
+  type DeveloperKeyPlanOptions, type DeveloperKeyTarget } from "./developer-keys.js";
 import { getDeveloperService, planDeveloperService, applyDeveloperService, reconcileDeveloperService,
   type DeveloperServiceConfiguration } from "./developer-services.js";
 import { developerRecord } from "./developer-transport.js";
@@ -17,11 +18,24 @@ export const developerUsage = `  apple-distribution-kit developer session import
   apple-distribution-kit developer keys list --team-id <id> --session-file <private-path> [--json]
   apple-distribution-kit developer keys get --key-id <id> --team-id <id> --session-file <private-path> [--json]
   apple-distribution-kit developer keys plan --action create|revoke|download --team-id <id> --environment <label> --primary-app-id <id> --primary-app-identifier <identifier> --session-file <private-path> --plan-file <private-path> [--key-name <name>|--key-id <id>] [--output <private-path>] [--json]
+  apple-distribution-kit developer keys plan --service apns [--scope app] --environment prod|sandbox --primary-app-id <id> --primary-app-identifier <identifier> ... (a push key for one app; the rest as above)
+  apple-distribution-kit developer keys plan --service apns --scope team --environment prod|sandbox|all ... (a push key for every app the team has; no primary app)
   apple-distribution-kit developer keys apply|reconcile --team-id <id> --environment <label> --session-file <private-path> --plan-file <private-path> [--json]
   apple-distribution-kit developer services get --team-id <id> --session-file <private-path> --service-id <id> --identifier <expected-client-id> [--json]
   apple-distribution-kit developer services plan --team-id <id> --environment <label> --session-file <private-path> --plan-file <private-path> --config <private-desired-json> [--json]
   apple-distribution-kit developer services apply|reconcile --team-id <id> --environment <label> --session-file <private-path> --plan-file <private-path> [--json]
 `;
+
+function keyTarget(options: Map<string, string>): DeveloperKeyTarget {
+  const service = options.get("--service") ?? "sign-in";
+  const scope = options.get("--scope") ?? (service === "apns" ? "app" : undefined);
+  const id = options.get("--primary-app-id");
+  const identifier = options.get("--primary-app-identifier");
+  return {
+    ...(service === "sign-in" ? {} : { service }), ...(scope ? { scope } : {}),
+    ...(id ? { primaryAppId: id } : {}), ...(identifier ? { primaryAppIdentifier: identifier } : {})
+  } as DeveloperKeyTarget;
+}
 
 function parse(args: string[]): { command: string; options: Map<string, string>; json: boolean } {
   let count = 2;
@@ -35,7 +49,7 @@ function parse(args: string[]): { command: string; options: Map<string, string>;
     ...(lifecycle ? ["--environment", "--plan-file", "--why"] : []),
     ...(command === "services get" ? ["--service-id", "--identifier"] : []),
     ...(command === "services plan" ? ["--config"] : []),
-    ...(command === "keys plan" ? ["--action", "--primary-app-id", "--primary-app-identifier", "--key-name", "--key-id", "--output"] : [])]);
+    ...(command === "keys plan" ? ["--action", "--service", "--scope", "--primary-app-id", "--primary-app-identifier", "--key-name", "--key-id", "--output"] : [])]);
   const options = new Map<string, string>();
   for (let i = count; i < args.length; i++) {
     const option = args[i]!;
@@ -59,9 +73,7 @@ function parse(args: string[]): { command: string; options: Map<string, string>;
   if (lifecycle) {
     if (!options.get("--plan-file") || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(options.get("--environment") ?? "")) throw new DeveloperError("invalid_arguments");
     if (command === "keys plan") {
-      validateDeveloperId(options.get("--primary-app-id"));
-      const identifier = options.get("--primary-app-identifier");
-      if (!identifier || identifier.length > 255 || !/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(identifier)) throw new DeveloperError("invalid_arguments");
+      validateKeyTarget(keyTarget(options), options.get("--team-id")!, options.get("--environment")!);
       const action = options.get("--action");
       if (!["create", "revoke", "download"].includes(action ?? "")) throw new DeveloperError("invalid_arguments");
       if (action === "create") {
@@ -116,8 +128,7 @@ export async function developerCommand(io: CliIo, args: string[], dependencies: 
         ...(dependencies.fetch ? { fetch: dependencies.fetch } : {}) };
       if (command === "keys plan") {
         const action = options.get("--action")!;
-        const input: DeveloperKeyPlanOptions = { ...scope, primaryAppId: options.get("--primary-app-id")!,
-          primaryAppIdentifier: options.get("--primary-app-identifier")!,
+        const input: DeveloperKeyPlanOptions = { ...scope, ...keyTarget(options),
           ...(action === "create" ? { action, keyName: options.get("--key-name")! } :
             action === "revoke" ? { action, keyId: options.get("--key-id")! } :
               { action: "download", keyId: options.get("--key-id")!, output: options.get("--output")! }) };
@@ -135,7 +146,7 @@ export async function developerCommand(io: CliIo, args: string[], dependencies: 
     const safe = error instanceof DeveloperError ? error : new DeveloperError("invalid_session");
     const envelope = { code: safe.code, message: safe.message, ...(safe.requiresHuman ? { requiresHuman: safe.requiresHuman } : {}) };
     const exit = safe.code === "invalid_arguments" ? EXIT.usage : EXIT.unavailable;
-    if (json) io.stdout(`${JSON.stringify({ error: { code: safe.code, exit, thing: "apple-distribution-kit developer", problem: safe.message, fix: null, message: safe.message, ...(safe.requiresHuman ? { requiresHuman: safe.requiresHuman } : {}) } }, null, 2)}\n`);
+    if (json) io.stdout(`${JSON.stringify({ error: { code: safe.code, exit, thing: "apple-distribution-kit developer", problem: safe.message, fix: safe.requiresHuman?.message ?? null, message: safe.message, ...(safe.requiresHuman ? { requiresHuman: safe.requiresHuman } : {}) } }, null, 2)}\n`);
     else io.stderr(`${JSON.stringify(envelope)}\n`);
     return exit;
   }

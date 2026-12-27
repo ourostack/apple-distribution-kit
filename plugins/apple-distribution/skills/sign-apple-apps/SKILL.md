@@ -93,6 +93,11 @@ Apple-side isolation barrier. Never replay an uncertain create/revoke/one-time
 download: retain its operation identity and reconcile first. Keep private keys in
 the approved secret destination, never in receipts or task cards.
 
+To make a push key, never script the portal: use `developer keys plan --service apns`, then `apply`. It makes a key for
+one app, in `prod` or `sandbox`. `--scope team` makes one that can notify every app the team has, so use it only when
+that is wanted. Apple allows few push keys and gives each file once, so list the team's keys and look in the vault
+before you make one. The kit manual's "Push keys" has the whole sequence.
+
 For an existing Services ID, bind both its internal ID and expected identifier:
 
 ```bash

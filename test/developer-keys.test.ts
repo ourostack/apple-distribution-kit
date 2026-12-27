@@ -819,6 +819,169 @@ describe("guarded SIWA lifecycle", () => {
   });
 });
 
+describe("guarded push key lifecycle", () => {
+  // Its own team, because earlier fixtures leave this file's shared team locked on purpose.
+  const pushTeam = "PUSH123456";
+  const app = { service: "apns", scope: "app", primaryAppId, primaryAppIdentifier } as const;
+  const team = { service: "apns", scope: "team" } as const;
+  function push(target: kit.DeveloperKeyTarget = app, environment = "prod") {
+    const name = `Example Push ${sequence + 1}`;
+    const sessionFile = path("push-session.json");
+    kit.importDeveloperSession({ teamId: pushTeam, sessionFile, input: {
+      teamId: pushTeam, cookies: [{ name: "session", value: secret, domain: ".apple.com", path: "/", secure: true, httpOnly: true, expires: -1 }]
+    } });
+    const planFile = path("push-plan.json");
+    const output = path("push.p8");
+    // The shape Apple's own list and get answers have for a push key.
+    const key = { keyId: `P${String(sequence).padStart(9, "0")}`, keyName: name, canDownload: true, canRevoke: true, services: [{
+      name: "APNs", id: "U27F4V844T", environment, scope: target.scope === "team" ? "team" : "topic", topicsCount: 1, relatedKeys: [],
+      configurations: target.scope === "team" ? [] : [{ name: "Example Primary", identifier: `${pushTeam}.${primaryAppIdentifier}`,
+        type: "bundle", musicKitEnabled: false, shazamKitEnabled: false, musicFeedEnabled: false, id: primaryAppId }]
+    }] };
+    let made = false;
+    const file = pem();
+    const seen: { url: string; body: string }[] = [];
+    const answers = new Map<string, () => Response>();
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      const call = url.includes("/bundleIds/") ? "bundle" : url.split("?")[0]!.split("/").at(-1)!;
+      seen.push({ url, body: String(init!.body) });
+      const answer = answers.get(call);
+      if (answer) return answer();
+      if (call === "bundle") return json({ data: { type: "bundleIds", id: primaryAppId,
+        attributes: { identifier: primaryAppIdentifier, seedId: pushTeam } } });
+      if (call === "checkPermissions") return json({ resultCode: 0, permissions: [
+        { permission: "team.authkey.create", accessAllowed: true }, { permission: "team.authkey.apns.enhanced.access", accessAllowed: true }] });
+      if (call === "download") return new Response(file);
+      if (call === "create") made = true;
+      if (call === "revoke") made = false;
+      return json({ resultCode: 0, keys: made ? [key] : [] }, { csrf: secret, csrf_ts: "1700000000000" });
+    };
+    const common = { teamId: pushTeam, environment, sessionFile, planFile, fetch };
+    return { common, key, output, file, seen, answers,
+      plan: () => kit.planDeveloperKey({ ...common, ...target, action: "create", keyName: name }),
+      creates: () => seen.filter(x => x.url.endsWith("/create")) };
+  }
+
+  it.each([
+    { target: app, environment: "prod", identifiers: { bundle: [primaryAppId] }, scope: "topic" },
+    { target: app, environment: "sandbox", identifiers: { bundle: [primaryAppId] }, scope: "topic" },
+    { target: team, environment: "all", identifiers: {}, scope: "team" }
+  ])("makes, downloads and revokes a push key for $target.scope in $environment", async ({ target, environment, identifiers, scope }) => {
+    const s = push(target, environment);
+    expect(await s.plan()).toMatchObject({ ...target, environment, keyName: s.key.keyName });
+    const made = await kit.applyDeveloperKey(s.common);
+    expect(made).toMatchObject({ ...target, environment, state: "completed", keyId: s.key.keyId });
+    expect(s.creates()).toHaveLength(1);
+    expect(s.creates()[0]!.url).toMatch(/\/account\/auth\/key\/v2\/create$/);
+    expect(JSON.parse(s.creates()[0]!.body)).toEqual({ teamId: pushTeam, name: s.key.keyName,
+      serviceConfigurationsRequests: [{ serviceId: "U27F4V844T", isNew: true, identifiers, environment, scope }] });
+    expect(s.seen.some(x => x.url.includes("/bundleIds/"))).toBe(scope === "topic");
+    expect(await kit.applyDeveloperKey(s.common)).toEqual(made);
+
+    const download = { ...s.common, planFile: path("push-download.json") };
+    await kit.planDeveloperKey({ ...download, ...target, action: "download", keyId: s.key.keyId, output: s.output });
+    expect(await kit.applyDeveloperKey(download)).toMatchObject({ state: "completed", sha256: createHash("sha256").update(s.file).digest("hex") });
+    expect(readFileSync(s.output, "utf8")).toBe(s.file);
+
+    const revoke = { ...s.common, planFile: path("push-revoke.json") };
+    await kit.planDeveloperKey({ ...revoke, ...target, action: "revoke", keyId: s.key.keyId });
+    expect(await kit.applyDeveloperKey(revoke)).toMatchObject({ state: "completed", keyId: s.key.keyId });
+  });
+
+  it.each([
+    [{ environment: "test" }, "prod, sandbox or all"],
+    [{ environment: "all" }, "one key for prod and one for sandbox"],
+    [{ scope: "team" }, "takes no primary app"],
+    [{ scope: "team", primaryAppId: undefined }, "takes no primary app"],
+    [{ primaryAppId: undefined }, "primary app id and identifier"],
+    [{ primaryAppIdentifier: undefined }, "primary app id and identifier"],
+    [{ service: undefined }, "Only a push key has a scope"],
+    [{ service: "other" }, "invalid_arguments"],
+    [{ scope: "topic" }, "invalid_arguments"]
+  ])("refuses %j before any request and says why", async (change, says) => {
+    const s = push();
+    const failure = await kit.planDeveloperKey({ ...s.common, ...app, action: "create", keyName: s.key.keyName, ...change } as unknown as
+      kit.DeveloperKeyPlanOptions).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "invalid_arguments", message: expect.stringContaining(says) });
+    expect(s.seen).toEqual([]);
+  });
+
+  it.each([
+    { environment: "sandbox" }, { scope: "team" }, { configurations: [] }, { id: serviceId }
+  ])("does not call a key made when Apple reads it back as %j", async change => {
+    const s = push();
+    await s.plan();
+    Object.assign(s.key.services[0]!, change);
+    expect(await kit.applyDeveloperKey(s.common)).toMatchObject({ state: "uncertain", errorCode: "resource_mismatch" });
+    expect(await kit.reconcileDeveloperKey(s.common)).toMatchObject({ state: "uncertain", errorCode: "resource_mismatch" });
+    expect(s.creates()).toHaveLength(1);
+  });
+
+  it("names Apple's key limit and never asks again under that plan", async () => {
+    const s = push();
+    await s.plan();
+    s.answers.set("create", () => json({ resultCode: 29135 }));
+    expect(await kit.applyDeveloperKey(s.common)).toMatchObject({ state: "uncertain", errorCode: "key_limit" });
+    expect(await kit.applyDeveloperKey(s.common)).toMatchObject({ state: "uncertain", errorCode: "key_limit" });
+    expect(s.creates()).toHaveLength(1);
+  });
+
+  it("settles a whole-team key whose creation answer was lost", async () => {
+    const s = push(team, "all");
+    await s.plan();
+    let lost = false;
+    s.answers.set("create", () => { lost = true; throw new Error(secret); });
+    s.answers.set("list", () => json({ resultCode: 0, keys: lost ? [s.key] : [] }, { csrf: secret, csrf_ts: "1700000000000" }));
+    s.answers.set("get", () => json({ resultCode: 0, keys: [s.key] }));
+    expect(await kit.applyDeveloperKey(s.common)).toMatchObject({ state: "uncertain", errorCode: "network_error" });
+    expect(await kit.reconcileDeveloperKey(s.common)).toMatchObject({ state: "completed", keyId: s.key.keyId, scope: "team" });
+    expect(s.creates()).toHaveLength(1);
+  });
+
+  it("refuses to plan where Apple can't take an environment and scope", async () => {
+    const s = push();
+    s.answers.set("checkPermissions", () => json({ resultCode: 0, permissions: [
+      { permission: "team.authkey.create", accessAllowed: true }, { permission: "team.authkey.apns.enhanced.access", accessAllowed: false }] }));
+    await expect(s.plan()).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("chosen environment and scope") });
+    expect(existsSync(s.common.planFile)).toBe(false);
+  });
+
+  it("plans one app's key from the command line by default, and a whole team's only when asked", async () => {
+    for (const [extra, environment, expected] of [
+      [["--primary-app-id", primaryAppId, "--primary-app-identifier", primaryAppIdentifier], "sandbox", app],
+      [["--scope", "team"], "all", team]
+    ] as const) {
+      const s = push(expected, environment);
+      let out = "";
+      const cli = kit.createCli({ stdout: v => { out += v; }, stderr: v => { out += v; } }, { developer: { fetch: s.common.fetch } });
+      expect(await cli(["developer", "keys", "plan", "--service", "apns", "--action", "create", "--key-name", s.key.keyName, "--team-id", pushTeam,
+        "--environment", environment, "--session-file", s.common.sessionFile, "--plan-file", s.common.planFile, ...extra, "--json"])).toBe(0);
+      expect(JSON.parse(out)).toMatchObject({ ok: true, result: { ...expected, environment } });
+    }
+  });
+
+  it("says it is signed out, and what to do, before it writes a plan", async () => {
+    const s = push();
+    s.answers.set("bundle", () => new Response(null, { status: 401 }));
+    let out = "";
+    const cli = kit.createCli({ stdout: v => { out += v; }, stderr: v => { out += v; } }, { developer: { fetch: s.common.fetch } });
+    expect(await cli(["developer", "keys", "plan", "--service", "apns", "--action", "create", "--key-name", s.key.keyName, "--team-id", pushTeam,
+      "--environment", "prod", "--primary-app-id", primaryAppId, "--primary-app-identifier", primaryAppIdentifier,
+      "--session-file", s.common.sessionFile, "--plan-file", s.common.planFile, "--json"])).toBe(5);
+    expect(JSON.parse(out).error).toMatchObject({ code: "sign_in_required", problem: expect.stringContaining("You are signed out of Apple Developer."),
+      fix: expect.stringContaining("Sign in to Apple Developer") });
+    expect(existsSync(s.common.planFile)).toBe(false);
+  });
+
+  it("keeps Sign in with Apple records in the form older plans have", async () => {
+    const s = push({ primaryAppId, primaryAppIdentifier }, "test");
+    await s.plan();
+    expect(Object.keys(JSON.parse(readFileSync(s.common.planFile, "utf8"))).sort()).toEqual(["action", "apiVersion", "creationPayload",
+      "environment", "fingerprint", "hash", "keyName", "operationId", "primaryAppId", "primaryAppIdentifier", "teamId", "version"]);
+  });
+});
+
 describe("lifecycle CLI validation", () => {
   it("routes plan/apply/reconcile and never presents uncertainty as successful JSON", async () => {
     // Use another team because the preceding stale/replaced-lock fixture remains intentionally retained.

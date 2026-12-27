@@ -559,12 +559,12 @@ What each command does:
 
 Do not pass `-allowProvisioningUpdates` or API key arguments to `xcodebuild` with this setup; nothing in the archive or
 export needs Apple's servers.
-## Apple Developer inspection and guarded SIWA keys
+## Apple Developer inspection and guarded keys
 
 The separate `developer` command family uses an explicitly enrolled Apple Developer
 web session, **not** App Store Connect JWT credentials. Inspection stays read-only;
 separate private plan/apply/reconcile commands support scoped Sign in with Apple
-key creation, revocation and one-time download. A separately guarded lane configures
+and push key creation, revocation and one-time download. A separately guarded lane configures
 existing Services IDs as documented below; Services ID creation/deletion, arbitrary
 PATCH and agreement acceptance remain excluded.
 Existing ASC and signing commands are unchanged. Node 22 or newer is required.
@@ -688,7 +688,59 @@ JSON CLI success uses `{ ok: true, result }`; errors use
 2, and failed inspection or a human gate exits 5. Import reports only enrollment,
 not live readiness. Neither library nor CLI returns arbitrary portal JSON.
 
-## SIWA plan / apply / reconcile
+## Push keys
+
+`--service apns` plans a key that sends push notifications. The steps, the private files and the rules about lost
+answers are the ones for Sign in with Apple keys, in the next section.
+
+First find the app's internal id. It is the `id` in this answer, not the bundle identifier:
+
+```sh
+apple-distribution-kit asc get --path /v1/bundleIds --query "filter[identifier]=org.example.primary" --json
+```
+
+Then make the key, and download it into a new private file:
+
+```sh
+apple-distribution-kit developer keys plan --service apns \
+  --action create --key-name "Example Push" \
+  --team-id TEAM123456 --environment prod \
+  --primary-app-id APP1234567 --primary-app-identifier org.example.primary \
+  --session-file "$HOME/.apple-developer-session/session.json" \
+  --plan-file "$HOME/.apple-developer-session/push-create.json" --json
+
+apple-distribution-kit developer keys apply \
+  --team-id TEAM123456 --environment prod \
+  --session-file "$HOME/.apple-developer-session/session.json" \
+  --plan-file "$HOME/.apple-developer-session/push-create.json" --json
+
+# The key id is in the answer to apply.
+apple-distribution-kit developer keys plan --service apns \
+  --action download --key-id ABC123DE45 \
+  --output "$HOME/.apple-developer-session/push.p8" \
+  --team-id TEAM123456 --environment prod \
+  --primary-app-id APP1234567 --primary-app-identifier org.example.primary \
+  --session-file "$HOME/.apple-developer-session/session.json" \
+  --plan-file "$HOME/.apple-developer-session/push-download.json" --json
+
+apple-distribution-kit developer keys apply \
+  --team-id TEAM123456 --environment prod \
+  --session-file "$HOME/.apple-developer-session/session.json" \
+  --plan-file "$HOME/.apple-developer-session/push-download.json" --json
+```
+
+Apple gives the file once. Put it in your vault, check that it's there, then delete the file.
+
+- For a push key, `--environment` is Apple's own setting, not a label: `prod`, `sandbox` or `all`.
+- A key is for one app unless you pass `--scope team`. Apple makes a key for one app work in one environment, so an
+  app that needs both takes two keys.
+- A key with `--scope team` can notify every app the team has, and may use `all`. It takes no primary app. Choose it
+  only when that reach is what you want.
+- Apple allows few push keys. When the team has as many as it may, apply answers `key_limit`. Revoke one that nothing
+  uses, then plan again under a new name: the plan that was refused stays closed.
+- If you're signed out, plan says so and writes nothing.
+
+## Sign in with Apple plan / apply / reconcile
 
 These commands bind one explicit team, primary internal App ID, unprefixed primary
 bundle identifier and declared environment. **Environment is a bounded intent

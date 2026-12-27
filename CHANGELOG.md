@@ -9,6 +9,8 @@
 
 ## Unreleased
 
+- `developer keys plan --service apns` makes, downloads and revokes push keys through the same plan, apply and reconcile steps as Sign in with Apple keys. A key is for one app, in `prod` or `sandbox`, unless you ask for `--scope team`. Before, the kit could only make Sign in with Apple keys, so three apps' push keys were made by hand. See the manual, "Push keys".
+- `developer` commands that find you signed out of Apple say so in plain words, and their JSON error's `fix` says what to do.
 - The shared TestFlight workflow says on the commit why a build didn't go out: what failed, or that no Mac came. Before, the commit went on saying "On its way to TestFlight". A run with nothing to send says so in a notice titled "Nothing to do".
 - The shared TestFlight workflow sends `distribution/what-to-test.txt` with each build as What to Test. Without it, testers were handed a build and not told what to try.
 - A shared TestFlight workflow, `.github/workflows/testflight.yml`: an iPhone or iPad app calls it, and from its first build every change that passes its checks on main reaches its testers by itself. Four apps had each written their own, and a new app started with none, so its merged changes waited for someone to send them. See the manual, "Every green change reaches testers".

@@ -5,7 +5,7 @@ export type { DeveloperClient, DeveloperClientOptions, DeveloperKeySummary, Deve
 export type { DeveloperEnrollment, DeveloperEnrollmentCookie } from "./developer-session.js";
 export type { DeveloperCliDependencies } from "./developer-cli.js";
 export { planDeveloperKey, applyDeveloperKey, reconcileDeveloperKey } from "./developer-keys.js";
-export type { DeveloperKeyScope, DeveloperKeyPlanOptions, DeveloperKeyPlanSummary, DeveloperKeyReceipt } from "./developer-keys.js";
+export type { DeveloperKeyScope, DeveloperKeyTarget, DeveloperKeyPlanOptions, DeveloperKeyPlanSummary, DeveloperKeyReceipt } from "./developer-keys.js";
 export type { DeveloperLifecycleErrorCode } from "./developer-session.js";
 export { getDeveloperService, planDeveloperService, applyDeveloperService, reconcileDeveloperService } from "./developer-services.js";
 export type { DeveloperServiceGetOptions, DeveloperServiceScope, DeveloperServiceConfiguration,
