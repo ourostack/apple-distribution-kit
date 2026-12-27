@@ -9,6 +9,7 @@
 
 ## Unreleased
 
+- `xcode run --kind altool-upload --platform ios` goes by each phone's newest Ouro Feel result on the commit. Before, a phone check that failed once blocked that commit for good, even after a newer run passed, and a Poopalz build was refused for a test Mac that had lost its connection. The log still names the older failure, because it can be a fault that comes and goes.
 - When App Review rejects an app's first version, the `app-store` action's issue says to check the App Privacy answers before closing it, and lists what the newest build declares. `store release` gives the list as `privacyToCheck`. Nothing compares the answers before a version is live, so a fix could go out without anyone knowing they fell short.
 - `store release` and the `app-store` action put the newest build that may go public into the app's internal TestFlight groups when no internal tester has it, without a notification. The run says which build it gave them. A problem with that is a warning and never holds up the release. Mac builds never reached a group, so nobody could try one before it went public, and a check for crashes among testers had nothing to read.
 - `store release` and the `app-store` action keep back an update that collects data the app's App Privacy answers don't cover, and name what is missing. `store release` takes `--privacy-manifests <dir>` for this. See the manual, "Every green build reaches the App Store".

@@ -611,7 +611,7 @@ async function xcodeRunCommand(
       }
     }
     if (modeValue === "apply" && commandInput.kind === "altool-upload" && commandInput.platform === "ios") {
-      const why = await missingFeelRun(execute);
+      const why = await missingFeelRun(execute, undefined, (text) => io.stderr(`Warning: ${text}\n`));
       if (why) return fail(io, json, EXIT.invalid, { code: "feel_not_run", message: `${why} Nothing was sent.` });
     }
     const result = await runXcodeCommand({ command, mode: modeValue, execute });
