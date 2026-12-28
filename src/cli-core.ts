@@ -112,7 +112,7 @@ function previewThroughKit(argv: string[]): boolean {
   return parsed.kind === "run" && parsed.input[DRY_RUN_FLAG] === true && parsed.command.flags?.["dry-run"] === undefined;
 }
 
-const BOOLEAN_FLAGS = new Set(["json", DRY_RUN_FLAG, ...axCli.commands.flatMap((command) => Object.entries(command.flags ?? {}).flatMap(([name, spec]) => (spec.type === "boolean" ? [name] : [])))]);
+const BOOLEAN_FLAGS = new Set(["json", DRY_RUN_FLAG, ...axCli.commands.flatMap((command) => Object.entries({ ...command.flags }).flatMap(([name, spec]) => (spec.type === "boolean" ? [name] : [])))]);
 
 /**
  * The kit's parser takes `--flag=value`, but the commands look for `--flag value`. Without this, `--dry-run=true` passed
