@@ -26,6 +26,12 @@ apple-distribution-kit review screenshots --root distribution/app-store/screensh
 
 `npm link` puts the `apple-distribution-kit` command on your PATH; without it, run `node dist/cli.js` from the kit's folder.
 
+### Keep it current
+
+`apple-distribution-kit update` brings your clone to the newest version. The new version is built beside the one you have and takes its place only if it starts, so a download or build that fails leaves you the command you had. It leaves a clone with changes of its own alone.
+
+The agent plugin below updates itself, so its skills can name a command your kit doesn't have yet. When the kit is behind, any command says so. Where agents work, run `apple-distribution-kit update` on a schedule, such as every 15 minutes, and new commands are there before anyone asks for them. A kit from before `update` existed needs it by hand once: `git pull && npm ci && npm run build` in the clone.
+
 ## Agent plugin
 
 [`plugins/apple-distribution`](plugins/apple-distribution) ships the kit's agent skills as a plugin: `build-native-apple-app`, `mac-app-distribution` and `sign-apple-apps`. They teach an agent to plan, build, sign, notarize and ship an Apple app with this kit. Install it on each computer where agents do Apple work, or they won't know what the kit can do. For Copilot CLI:
@@ -50,7 +56,7 @@ The installed plugin stays as it is until you turn on its updates. Do that in `~
 
 After that, a skill changed on `main` arrives by itself, with no version to raise. Copilot CLI updates the plugin when a session starts. Claude Code updates it in the background of an interactive session, and has the new skills at the next start or after `/reload-plugins`.
 
-The plugin is only the skills: it doesn't install or update the `apple-distribution-kit` command, so do that as in the quick start. The skills moved here from `ourostack/ouroboros-skills`.
+The plugin is only the skills: it doesn't install or update the `apple-distribution-kit` command, so do that as in the quick start, and [keep it current](#keep-it-current). The skills moved here from `ourostack/ouroboros-skills`.
 
 ## A minimal manifest
 

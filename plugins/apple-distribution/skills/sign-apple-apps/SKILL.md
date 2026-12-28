@@ -43,9 +43,14 @@ not source files:
 ## Agent-First Apple Operations
 
 Use terminal commands for routine operations, not browser controls. Discover the
-installed kit's capabilities with `apple-distribution-kit --help`; missing commands
-are a kit capability/version gap, not evidence that Apple needs a human. Reuse or
-extend the shared kit instead of creating another task-local portal script.
+installed kit's capabilities with `apple-distribution-kit --help`. This skill updates
+separately from the kit, so if a command it names is missing, run
+`apple-distribution-kit update` and try again. If `update` is missing too, go to
+the kit's clone with
+`cd "$(dirname "$(realpath "$(command -v apple-distribution-kit)")")/.."` and run
+`git pull --ff-only && npm ci && npm run build` there once. A command still missing
+after that is a gap in the kit, not evidence that Apple needs a human. Reuse or extend
+the shared kit instead of creating another task-local portal script.
 
 Keep the two authentication lanes separate:
 
@@ -78,7 +83,7 @@ apple-distribution-kit developer session import --team-id "$APPLE_TEAM_ID" --ses
 
 The kit keeps only the cookies Apple's Developer pages use. Delete the cookie file afterwards, then run
 `developer status`: import asks Apple nothing, so only that shows the session works. If import refuses the list as
-`team_mismatch`, the kit is an old build: update it. Use only a browser you
+`team_mismatch`, the kit is an old build: run `apple-distribution-kit update`. Use only a browser you
 were given; do not scan or decrypt other profiles. A session lasts some hours, then needs the same again.
 Never place cookies in argv, screenshots, logs or Git. The current kit store is
 plaintext owner-only macOS/Linux storage, not encrypted Keychain storage; its
