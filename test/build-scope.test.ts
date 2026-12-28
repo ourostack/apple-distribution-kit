@@ -25,3 +25,16 @@ describe("tsconfig.json", () => {
     for (const entry of entries) expect(tsconfig.exclude ?? [], entry).toContain(entry);
   });
 });
+
+describe("package-lock.json", () => {
+  it("installs every package from npm's public registry, with a SHA-512 checksum", () => {
+    const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")) as {
+      packages: Record<string, { resolved?: string; integrity?: string }>;
+    };
+    const wrong = Object.entries(lock.packages)
+      .filter(([path]) => path !== "")
+      .filter(([, entry]) => !entry.resolved?.startsWith("https://registry.npmjs.org/") || !entry.integrity?.startsWith("sha512-"))
+      .map(([path]) => path);
+    expect(wrong, "copy resolved and integrity for these from `npm view <name>@<version> dist --registry https://registry.npmjs.org`").toEqual([]);
+  });
+});

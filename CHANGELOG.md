@@ -9,6 +9,7 @@
 
 ## Unreleased
 
+- Every package in the kit's lockfile now installs from npm's public registry with a SHA-512 checksum, and a test keeps it so. Before, 15 came from another feed, so building the kit failed wherever that feed didn't answer.
 - The `mac-app-distribution` skill has a download page take its version, date, minimum macOS and checksum from the release, or link to the newest one. Before, it asked agents to put them on the page and keep them current, so a page was wrong from the next release on.
 - `developer session import` takes a signed-in browser's cookies as Playwright's `context.cookies(url)` lists them, and keeps the ones Apple's Developer pages use. Before, someone had to pick them out and add the team by hand, so agents made push keys in the browser instead. The library's `DeveloperEnrollment` input still works as it did.
 - The agent plugin installs in Copilot CLI and Claude Code from this repository: see the README, "Agent plugin". The Agency command it gave before didn't work in every Agency. The plugin no longer carries a version number, which kept hosts on an old copy after a skill changed.
