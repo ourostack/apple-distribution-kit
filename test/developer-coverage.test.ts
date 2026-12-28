@@ -432,6 +432,30 @@ it("handles cancellation failure on an already-expired response", async () => {
   }), { headers: { "content-type": "application/json" } }) });
   await expect(t.request("account/auth/key/list", {})).rejects.toMatchObject({ code: "timeout" });
 });
+it("classifies a stream failure concurrent with deadline expiry as a timeout", async () => {
+  const s = fixture();
+  let checks = 0;
+  const deadline = {
+    get aborted() { return ++checks > 1; },
+    addEventListener() {},
+    removeEventListener() {}
+  } as unknown as AbortSignal;
+  let attempts = 0;
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() =>
+    ++attempts === 1 ? deadline : new AbortController().signal);
+  let calls = 0;
+  const t = createDeveloperTransport({ teamId, session: s.session, fetch: async () => {
+    if (++calls === 1) return new Response(new ReadableStream({
+      pull(stream) { stream.error(new Error(secret)); }
+    }), { headers: { "content-type": "application/json" } });
+    return response({ resultCode: 0, keys: [] });
+  } });
+  try {
+    const result = await t.request("account/auth/key/list", {});
+    expect(result.data).toEqual({ resultCode: 0, keys: [] });
+    expect(calls).toBe(2);
+  } finally { timeout.mockRestore(); }
+});
 it("rejects malformed binary JSON rather than returning a success-shaped download", async () => {
   const s = fixture("download"); await s.plan();
   s.override(url => url.includes("/download?") ? new Response("{malformed") : undefined);

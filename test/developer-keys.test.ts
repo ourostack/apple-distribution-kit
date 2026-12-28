@@ -432,6 +432,30 @@ describe("guarded SIWA lifecycle", () => {
     } finally { timeout.mockRestore(); }
   });
 
+  it("says a timed-out reconcile can safely be run again", async () => {
+    const s = setup(); await s.plan();
+    let controller: AbortController;
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      controller = new AbortController();
+      return controller.signal;
+    });
+    s.setEffect(async () => { controller.abort(); throw new Error(secret); });
+    try {
+      expect(await kit.applyDeveloperKey(s.common)).toMatchObject({ state: "uncertain", errorCode: "timeout" });
+      let output = "";
+      const cli = kit.createCli({ stdout: v => { output += v; }, stderr: v => { output += v; } }, {
+        developer: { fetch: async () => { controller.abort(); throw new Error(secret); } }
+      });
+      const scope = ["--team-id", teamId, "--environment", "test", "--session-file", s.common.sessionFile,
+        "--plan-file", s.common.planFile, "--json"];
+      expect(await cli(["developer", "keys", "reconcile", ...scope])).toBe(5);
+      expect(JSON.parse(output)).toMatchObject({ ok: false, result: { state: "uncertain", errorCode: "timeout" },
+        fix: "It is safe to run the same reconcile command again." });
+      expect(output).not.toContain(secret);
+      expect(effects(s)).toHaveLength(1);
+    } finally { timeout.mockRestore(); }
+  });
+
   it("contends real cooperating apply calls while preserving the pre-request record", async () => {
     const s = setup(); await s.plan();
     let entered!: () => void; let release!: () => void;
