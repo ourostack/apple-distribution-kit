@@ -2,6 +2,7 @@ import { defineCli, defineCommand, type FlagSpec } from "./ouro-ax/ax-command.ts
 import { defineExitCodes } from "./ouro-ax/exit-codes.ts";
 import { outcome } from "./ouro-ax/outcome.ts";
 import { EXIT_CODE_TABLE } from "./exit-codes.ts";
+import { CAPABILITIES } from "./capabilities.ts";
 
 const flag = (type: FlagSpec["type"], description: string, extra: Partial<FlagSpec> = {}): FlagSpec => ({ type, description, ...extra });
 
@@ -113,6 +114,19 @@ const declared = [
     },
   }),
   defineCommand({
+    name: "testflight add-tester",
+    summary: "Add a person to one of an app's TestFlight groups. Someone already in the group is left alone.",
+    effect: "others",
+    flags: {
+      "bundle-id": flag("string", "The app's bundle id.", { required: true }),
+      email: flag("string", "The person's email address.", { required: true }),
+      group: flag("string", "The name of the TestFlight group. A wrong name is refused with the names the app has.", { required: true }),
+      "dry-run": flag("boolean", "Read the app and the group from Apple and say what would change. Changes nothing."),
+      config,
+    },
+    output: "{ ok, result: { state, summary, confirmed } }",
+  }),
+  defineCommand({
     name: "xcode run",
     summary: "Build or run Apple toolchain commands. Apply can upload or notarize, which other people see.",
     effect: "others",
@@ -181,6 +195,18 @@ const declared = [
     readOnly: true,
     flags: { root: flag("string", "The screenshots, a folder for each set. Defaults to the current folder.") },
     output: "{ ok, result: [{ set, screenshots, repeats }] }",
+  }),
+  defineCommand({
+    name: "signing enable-capability",
+    summary: "Turn on a capability for an app, such as push notifications. One that is already on is left alone.",
+    effect: "others",
+    flags: {
+      "bundle-id": flag("string", "The app's bundle id.", { required: true }),
+      capability: flag("enum", "The capability, by Apple's name. Sign in with Apple is APPLE_ID_AUTH.", { required: true, values: [...CAPABILITIES] }),
+      "dry-run": flag("boolean", "Read the app from Apple and say what would change. Changes nothing."),
+      config,
+    },
+    output: "{ ok, result: { state, summary, confirmed } }",
   }),
   defineCommand({
     name: "signing create-certificate",
@@ -342,6 +368,8 @@ const declared = [
 const PREVIEWS: Readonly<Record<string, readonly [who: string, summary: string]>> = {
   "store release": ["the app's internal TestFlight testers, App Review, and everyone on the App Store once it is approved", "Would send the newest TestFlight build to App Review, to go live on approval."],
   "testflight publish": ["the testers in the beta groups named in the manifest", "Would send the TestFlight requests to App Store Connect."],
+  "testflight add-tester": ["the person added", "Would add a person to a TestFlight group."],
+  "signing enable-capability": ["everyone who builds the app", "Would turn on a capability for an app."],
   "xcode run": ["anyone with access to the app's upload or notarization", "Would run the Apple toolchain command, which can upload or notarize the build."],
   "signing create-certificate": ["everyone who signs builds with this account", "Would create a signing certificate on the Apple account."],
   "signing profiles": ["everyone who installs the app's profiles", "Would fetch and write the provisioning profiles and signing settings."],
@@ -372,9 +400,9 @@ export const cli = defineCli({
     asc: "Check App Store Connect credentials, and read an API path (asc smoke, asc get)",
     developer: "Apple Developer portal: session, keys and Services IDs (status, keys, services)",
     review: "App Review: state of each version (status), the Guideline 4.8 login check (login-services), and repeated pictures (screenshots)",
-    signing: "Long-lived CI signing: certificate, keychain, profiles, and certificate revocation",
+    signing: "Long-lived CI signing: certificate, keychain, profiles, and certificate revocation. Also turns on an app's capabilities (enable-capability)",
     store: "The App Store: send the newest build to review (release), pick its version number (next-version), see what it would change on the app's page (preview-listing), check readiness (review-plan)",
-    testflight: "TestFlight: plan and publish builds to beta groups",
+    testflight: "TestFlight: plan and publish builds to beta groups, and add a tester (add-tester)",
     xcode: "Apple toolchain commands, behind an explicit mode gate",
   },
   commands,

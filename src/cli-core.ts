@@ -30,6 +30,8 @@ import {
   type XcodeCommandInput,
   type XcodeCommandKind
 } from "./xcode-runner.js";
+import { AccessError, addTesterFromConfig, enableCapabilityFromConfig } from "./app-access.js";
+import type { Capability } from "./capabilities.js";
 import { missingFeelRun } from "./feel-run.js";
 import { missingPermissions } from "./signed-app.js";
 
@@ -47,6 +49,8 @@ export interface CliDependencies {
   releaseToAppStore?: typeof releaseToAppStoreFromConfig;
   readNextVersion?: typeof readNextVersionFromConfig;
   previewListing?: typeof previewListingFromConfig;
+  enableCapability?: typeof enableCapabilityFromConfig;
+  addTester?: typeof addTesterFromConfig;
   executeXcodeCommand?: (argv: string[]) => Promise<RawCommandResult>;
   publishTestFlightRequests?: typeof publishTestFlightRequests;
   signing?: Partial<SigningCliDependencies>;
@@ -108,11 +112,27 @@ function previewThroughKit(argv: string[]): boolean {
   return parsed.kind === "run" && parsed.input[DRY_RUN_FLAG] === true && parsed.command.flags?.["dry-run"] === undefined;
 }
 
+const BOOLEAN_FLAGS = new Set(["json", DRY_RUN_FLAG, ...axCli.commands.flatMap((command) => Object.entries(command.flags ?? {}).flatMap(([name, spec]) => (spec.type === "boolean" ? [name] : [])))]);
+
+/**
+ * The kit's parser takes `--flag=value`, but the commands look for `--flag value`. Without this, `--dry-run=true` passed
+ * the parser and then made the change.
+ */
+function spelledOut(argv: string[]): string[] {
+  return argv.flatMap((arg) => {
+    const [, name, value] = /^--([^=]+)=([^]*)$/.exec(arg) ?? [];
+    if (name === undefined) return [arg];
+    if (!BOOLEAN_FLAGS.has(name)) return [`--${name}`, value!];
+    return value === "true" ? [`--${name}`] : [];
+  });
+}
+
 export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
   const smoke = dependencies.smokeAppStoreConnect ?? smokeAppStoreConnect;
-  return async (argv: string[]) => {
-    const rejected = rejectedByKit(io, argv);
+  return async (given: string[]) => {
+    const rejected = rejectedByKit(io, given);
     if (rejected !== undefined) return rejected;
+    const argv = spelledOut(given);
     if (previewThroughKit(argv)) return runAxCli(io, argv);
     const words = argv.filter((arg) => arg !== "--json");
     if (argv.includes("--help") || words.length === 0 || words[0] === "help") {
@@ -184,6 +204,27 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
       return storeCommand(io, json, args, async (common) => {
         const version = await (dependencies.readNextVersion ?? readNextVersionFromConfig)({ ...common, project: optionValue(args, "--project")! });
         return { result: { version }, line: version };
+      });
+    }
+    if (command === "signing" && subcommand === "enable-capability") {
+      return storeCommand(io, json, args, async (common) => {
+        const result = await (dependencies.enableCapability ?? enableCapabilityFromConfig)({
+          ...common,
+          capability: optionValue(args, "--capability") as Capability,
+          dryRun: args.includes("--dry-run")
+        });
+        return { result, line: result.summary };
+      });
+    }
+    if (command === "testflight" && subcommand === "add-tester") {
+      return storeCommand(io, json, args, async (common) => {
+        const result = await (dependencies.addTester ?? addTesterFromConfig)({
+          ...common,
+          email: optionValue(args, "--email")!,
+          group: optionValue(args, "--group")!,
+          dryRun: args.includes("--dry-run")
+        });
+        return { result, line: result.summary };
       });
     }
     if (command === "testflight" && subcommand === "plan") {
@@ -266,6 +307,7 @@ async function storeCommand(
     io.stdout(json ? `${JSON.stringify({ ok: true, result }, null, 2)}\n` : `${line}\n`);
     return 0;
   } catch (error) {
+    if (error instanceof AccessError) return fail(io, json, error.code === "invalid_value" ? EXIT.invalid : EXIT.error, { code: error.code, message: error.message });
     return fail(io, json, EXIT.unavailable, { code: "app_store_failed", message: (error as Error).message });
   }
 }

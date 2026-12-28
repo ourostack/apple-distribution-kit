@@ -164,7 +164,7 @@ After upload:
 Use this order for each app:
 
 1. Verify Apple Developer Program membership, App Store Connect access, and paid-app agreements/tax/banking state if the app is not free.
-2. Register or confirm the bundle ID and capabilities in Certificates, Identifiers & Profiles.
+2. Register or confirm the bundle ID in Certificates, Identifiers & Profiles. Turn on each capability it needs with `apple-distribution-kit signing enable-capability`.
 3. Create the App Store Connect app record before upload. The app record must match bundle ID, SKU, platform, and public name.
 4. Create/import App Store signing materials: `Apple Distribution`, `3rd Party Mac Developer Installer`, and provisioning profile if needed.
 5. Add App Store Connect API credentials for automation, or app-specific password credentials for a local/manual lane when scripts support it.
