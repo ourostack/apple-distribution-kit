@@ -273,7 +273,7 @@ Each pull request that changes something a person can see adds one file to `what
 Play/Pause is bigger, so it's easier to hit without looking. It's under the trackpad.
 ```
 
-The workflow writes What to Test from these files, in the app's main language, so nobody writes one for a build. Notes added since the last build testers got come first, under "New in this build:". Up to three older ones from the last two weeks follow under "Also new lately:", for a tester who missed a build. When no note was added, it says "Nothing new to try in this build."
+The workflow writes What to Test from these files, in the app's main language, so nobody writes one for a build. Notes added since the last build testers got come first, under "New in this build:". Up to three older ones from the last two weeks follow under "Also new lately:", for a tester who missed a build. When every new note says `Nothing to see.`, it says "Nothing new to try in this build." When there is no new note at all, it says "This build came without notes." and the run warns you.
 
 - Write for somebody who only uses the app, in the words on the screen, in 200 characters or fewer. TestFlight shows Markdown and links as typed, so leave them out.
 - If nobody could notice the change, the line is `Nothing to see.` Testers never see that one.
@@ -281,7 +281,7 @@ The workflow writes What to Test from these files, in the app's main language, s
 - `distribution/what-to-test.txt` can hold what is worth trying in every build. It goes below the notes, so don't say what changed there.
 - Without a `whats-new/` folder, testers get only `distribution/what-to-test.txt`, the same for every build, and the run warns you.
 
-A forgotten note would tell testers that nothing changed, so have the app's checks ask for it on each pull request. Name what people see under `app`, and leave out files such as `project.yml`:
+A forgotten note leaves testers to find the change themselves, so have the app's checks ask for it on each pull request. Name what people see under `app`, and leave out files such as `project.yml`:
 
 ```yaml
   whats-new:

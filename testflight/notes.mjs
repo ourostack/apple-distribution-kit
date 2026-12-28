@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 const FOLDER = "whats-new";
 const ALWAYS = "distribution/what-to-test.txt";
 const NOTHING = "Nothing to see.";
+const isNothing = (text) => /^nothing to see\.?$/i.test(text);
+/** Sent when a build has nothing to say. Apple would otherwise show testers the build before's text as this one's. */
+export const NO_NOTES = "This build came without notes.";
 const LONGEST = 200;
 // App Store Connect takes 4,000 characters.
 const LIMIT = 4000;
@@ -17,10 +20,10 @@ const isNote = (path) => /^whats-new\/[^/]+\.md$/.test(path) && path !== `${FOLD
 const notesIn = (commit) => new Map(linesOf(git("ls-tree", "-r", commit, "--", `${FOLDER}/`)).map((line) => line.split("\t")).map(([about, path]) => [path, about.split(" ")[2]]).filter(([path]) => isNote(path)));
 const has = (commit, path) => git("ls-tree", commit, "--", path) !== "";
 
-/** fresh: notes added since the last build. lately: older ones, for a tester who missed a build. Newest first. always: what every build says. */
-export function compose({ fresh, lately = [], always = "" }) {
+/** fresh: notes added since the last build. lately: older ones, for a tester who missed a build. Newest first. always: what every build says. noted: somebody wrote a note, if only that there is nothing to see. */
+export function compose({ fresh, lately = [], always = "", noted = true }) {
   const said = (older) => [
-    ...(fresh.length ? ["New in this build:", ...fresh.map((note) => `• ${note}`)] : ["Nothing new to try in this build."]),
+    ...(fresh.length ? ["New in this build:", ...fresh.map((note) => `• ${note}`)] : [noted ? "Nothing new to try in this build." : NO_NOTES]),
     ...(older.length ? ["", "Also new lately:", ...older.map((note) => `• ${note}`)] : []),
     ...(always.trim() ? ["", always.trim()] : [])
   ].join("\n");
@@ -36,10 +39,12 @@ export function compose({ fresh, lately = [], always = "" }) {
 export function whatToTest(sha, since) {
   const always = has(sha, ALWAYS) ? git("show", `${sha}:${ALWAYS}`) : "";
   // An app that has no notes yet can't say what's new, and must not say that nothing is.
-  if (!has(sha, FOLDER)) return { text: always.slice(0, LIMIT), notes: false };
+  if (!has(sha, FOLDER)) return { text: always.slice(0, LIMIT) || NO_NOTES, warning: `This app has no ${FOLDER}/ folder, so What to Test can't say what changed.` };
   const now = notesIn(sha);
   const before = since ? notesIn(since) : new Map();
-  const words = new Set(before.values());
+  // Words that left the folder and came back under another name are a renamed note, not a new one.
+  const moved = new Set([...before].filter(([path]) => !now.has(path)).map(([, id]) => id));
+  const sent = since ? Number(git("log", "-1", "--format=%ct", since)) : 0;
   const added = new Map();
   let when = 0;
   for (const line of linesOf(git("log", "--first-parent", "--diff-filter=A", "--no-renames", "--name-only", "--format=@%ct", sha, "--", `${FOLDER}/`))) {
@@ -47,23 +52,25 @@ export function whatToTest(sha, since) {
     else if (!added.has(line)) added.set(line, when);
   }
   const at = (path) => added.get(path) ?? 0;
-  const notes = [...now].map(([path, id]) => ({ path, text: git("show", id), old: before.has(path) || words.has(id) }))
-    .filter(({ text }) => text && text !== NOTHING).sort((a, b) => at(b.path) - at(a.path));
+  const isOld = (path, id) => (before.has(path) ? before.get(path) === id || at(path) <= sent : moved.has(id));
+  const all = [...now].map(([path, id]) => ({ path, text: git("show", id), old: isOld(path, id) }));
+  const notes = all.filter(({ text }) => text && !isNothing(text)).sort((a, b) => at(b.path) - at(a.path));
+  const noted = all.some(({ old }) => !old);
   const recent = Number(git("log", "-1", "--format=%ct", sha)) - 14 * 86_400;
   return {
-    text: compose({ always, fresh: notes.filter(({ old }) => !old).map(({ text }) => text), lately: notes.filter(({ old, path }) => old && at(path) > recent).slice(0, 3).map(({ text }) => text) }),
-    notes: true
+    text: compose({ always, noted, fresh: notes.filter(({ old }) => !old).map(({ text }) => text), lately: notes.filter(({ old, path }) => old && at(path) > recent).slice(0, 3).map(({ text }) => text) }),
+    warning: noted ? "" : "No note came with this build, so testers are told nothing about what changed."
   };
 }
 
 /** What stops testers from reading a note at a glance. */
 export function problems(path, text) {
-  if (text === NOTHING) return [];
+  if (isNothing(text)) return [];
   return [
     [!text, "is empty"],
     [text.includes("\n"), "has more than one line"],
     [text.length > LONGEST, `has ${text.length} characters, and ${LONGEST} is the most`],
-    [/https?:\/\/|\]\(|[`*_<>]|^[#-]/.test(text), "has a link or Markdown, which TestFlight shows as typed"]
+    [/https?:\/\/|www\.|\]\(|[`*_]|<\/?\w+>|^[#>-]/.test(text), "has a link or Markdown, which TestFlight shows as typed"]
   ].flatMap(([wrong, what]) => (wrong ? [`${path} ${what}.`] : []));
 }
 

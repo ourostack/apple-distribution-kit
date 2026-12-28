@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as rest } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { whatToTest } from "./notes.mjs";
+import { NO_NOTES, whatToTest } from "./notes.mjs";
 
 const HELD = "distribution/testflight-held.txt";
 const run = (command, ...args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 1e8 }).trim();
@@ -114,14 +114,14 @@ const does = {
     });
     if (!sha) return call("Nothing to do", `No build: ${why}.`);
     status(sha, "pending", "On its way to TestFlight");
-    let text = "", notes = true;
+    let text = NO_NOTES, warning = "";
     // A problem with the notes is no reason to keep the build from testers.
-    try { ({ text, notes } = whatToTest(sha, since)); } catch (error) { console.log(`::warning::This build has no What to Test: ${(error.stderr || error.message).trim().replace(/\s+/g, " ")}`); }
+    try { ({ text, warning } = whatToTest(sha, since)); } catch (error) { warning = `Reading the notes failed: ${(error.stderr || error.message).trim().replace(/\s+/g, " ")}.`; }
     const end = randomUUID();
     appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nwhat-to-test<<${end}\n${text}\n${end}\n`);
     tell(`Sending ${sha}: ${why}.`);
-    if (text) tell(`\nWhat to Test:\n\n${text}`);
-    if (!notes) console.log("::warning title=Testers can't see what's new::This app has no whats-new/ folder, so What to Test can't say what changed. See the kit's manual, \"Tell testers what's new\".");
+    tell(`\nWhat to Test:\n\n${text}`);
+    if (warning) console.log(`::warning title=Testers can't see what's new::${warning} See the kit's manual, "Tell testers what's new".`);
   },
   ended(sha) {
     // The build may be out although a later step failed, and then its commit goes on saying so.
@@ -168,16 +168,14 @@ const does = {
       if (["FAILED", "INVALID"].includes(found?.attributes.processingState)) throw new Error(`Apple says build ${build} is ${found.attributes.processingState}.`);
       return found?.attributes.processingState === "VALID" && found.id;
     });
-    const words = process.env.WHAT_TO_TEST?.trim();
-    if (words) {
-      // Before testers have the build. A problem with its notes is no reason to keep it from them.
-      try {
-        const { executeTestFlightRequests } = await import("../dist/testflight.js");
-        const { attributes } = (await client.get(`/v1/apps/${app}`)).data;
-        const { takenOut } = await executeTestFlightRequests({ client, requests: [notesFor(id, attributes.primaryLocale, words)] });
-        console.log(`Testers can read What to Test${takenOut ? `, without ${takenOut.join(" ")}, which Apple refused` : ""}.`);
-      } catch (error) { console.log(`::warning::Build ${build} has no What to Test: ${error.message.replace(/\s+/g, " ")}`); }
-    }
+    const words = process.env.WHAT_TO_TEST?.trim() || NO_NOTES;
+    // Before testers have the build. A problem with its notes is no reason to keep it from them.
+    try {
+      const { executeTestFlightRequests } = await import("../dist/testflight.js");
+      const { attributes } = (await client.get(`/v1/apps/${app}`)).data;
+      const { takenOut } = await executeTestFlightRequests({ client, requests: [notesFor(id, attributes.primaryLocale, words)] });
+      console.log(`Testers can read What to Test${takenOut ? `, without ${takenOut.join(" ")}, which Apple refused` : ""}.`);
+    } catch (error) { console.log(`::warning::Build ${build}'s What to Test wasn't taken, so testers may read the build before's: ${error.message.replace(/\s+/g, " ")}`); }
     await giveToTesters(client, { bundleId: process.env.BUNDLE_ID, platform: "IOS", builds: [build] });
     const groups = (await client.get("/v1/betaGroups", { "filter[app]": app, limit: "200" })).data.filter(({ attributes }) => attributes.isInternalGroup);
     if (!groups.length) console.log(`::warning::The app has no internal TestFlight group, so nobody can install build ${build}. Make one in App Store Connect.`);

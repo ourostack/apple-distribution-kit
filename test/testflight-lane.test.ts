@@ -43,7 +43,7 @@ async function runPick(answers: { runs?: string[]; statuses?: { context: string;
   const said = await run("node", [lane, step, ...(step === "ended" ? [second] : [])]);
   const tags = await run("git", ["tag", "--list", "--format=%(refname:short) %(objectname)"]);
   const read = (name: string) => readFile(join(dir, name), "utf8").catch(() => "");
-  return { said, tags, sha: (await read("out")).trim().replace("sha=", ""), asked: await read("asked"), ...named } as { said: string; tags: string; sha: string; asked: string; first: string; docs: string; second: string };
+  return { said, tags, sha: /^sha=(.*)$/m.exec(await read("out"))?.[1] ?? "", asked: await read("asked"), ...named } as { said: string; tags: string; sha: string; asked: string; first: string; docs: string; second: string };
 }
 
 describe("the TestFlight workflow sends each green change of the app once", { timeout: 60_000 }, () => {
@@ -176,6 +176,20 @@ describe("What to Test says what's new in each build", { timeout: 60_000 }, () =
     // A renamed note and one nobody could notice are not news.
     await app.pull({ "App/d": "1", "whats-new/inside.md": "Nothing to see.\n", "whats-new/big.md": null, "whats-new/bigger.md": "Play is bigger. It's below the pad." });
     expect((await app.build(3)).text).toMatch(/^Nothing new to try in this build\.\n\nAlso new lately:\n/);
+
+    // A change nobody wrote a note for is not one with nothing to see.
+    await app.pull({ "App/e": "1" });
+    expect(await app.build(4)).toMatchObject({ text: expect.stringMatching(/^This build came without notes\.\n/), said: expect.stringContaining("No note came with this build") });
+
+    // The same words about another change are news again.
+    await app.pull({ "App/f": "1", "whats-new/sound-again.md": "Taps click. Turn it off in Settings." });
+    expect((await app.build(5)).text).toMatch(/^New in this build:\n• Taps click\. Turn it off in Settings\.\n\nAlso/);
+  });
+
+  it("goes from the job that picks the commit to the one that sends the build", async () => {
+    const workflow = await readFile(new URL("../.github/workflows/testflight.yml", import.meta.url), "utf8");
+    expect(workflow).toContain('what-to-test: "${{ steps.pick.outputs.what-to-test }}"');
+    expect(workflow).toContain('WHAT_TO_TEST: "${{ needs.pick.outputs.what-to-test }}"');
   });
 
   it("claims nothing for an app that keeps no notes, and warns", async () => {
@@ -200,10 +214,12 @@ describe("What to Test says what's new in each build", { timeout: 60_000 }, () =
     // Editing an old note tells testers nothing new.
     await app.pull({ "App/a": "4", "whats-new/a.md": "Play is much bigger." });
     expect((await app.check()).ok).toBe(false);
-    await app.pull({ "App/a": "5", "whats-new/b.md": "Nothing to see." });
+    await app.pull({ "App/a": "5", "whats-new/b.md": "nothing to see" });
     expect((await app.check()).ok).toBe(true);
     await app.pull({ "App/a": "6", "whats-new/c.md": "**Bold**, see https://example.com" });
     expect(await app.check()).toMatchObject({ ok: false, said: expect.stringContaining("Markdown") });
+    await app.pull({ "App/a": "7", "whats-new/d.md": "Text is bigger. Turn it off in Settings > Text." });
+    expect((await app.check()).ok).toBe(true);
     await app.pull({ "project.yml": "1", "App/README.md": "words" });
     expect((await app.check()).ok).toBe(true);
   });
