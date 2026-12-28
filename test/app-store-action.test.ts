@@ -8,19 +8,20 @@ import { describe, expect, it } from "vitest";
 const script = fileURLToPath(new URL("../app-store/run.sh", import.meta.url));
 
 /** Runs the action's script with a made-up kit and gh, and returns what it asked of them. */
-async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; fixedTags?: string; closedBy?: string; issuesFail?: boolean; shallow?: boolean; noListing?: boolean; ownListings?: boolean; env?: Record<string, string> }) {
+async function runAction(input: { answers: { result?: object; error?: object }[]; issues?: object[]; tags?: string; fixedTags?: string; closedBy?: string; issuesFail?: boolean; longReviews?: object[]; longReviewsFail?: string; shallow?: boolean; noListing?: boolean; ownListings?: boolean; env?: Record<string, string> }) {
   const directory = await mkdtemp(join(tmpdir(), "adk-action-"));
   const calls = join(directory, "calls");
   await writeFile(calls, "");
   for (const [index, answer] of input.answers.entries()) await writeFile(join(directory, `answer-${index}`), JSON.stringify(answer));
   await writeFile(join(directory, "issues"), JSON.stringify(input.issues ?? []));
+  await writeFile(join(directory, "long-reviews"), JSON.stringify(input.longReviews ?? []));
   if (!input.noListing) await writeFile(join(directory, "listing.json"), JSON.stringify({ version: { versionString: "1.1", whatsNew: ["One", "Two"] } }));
   const tool = async (name: string, body: string) => {
     await writeFile(join(directory, name), `#!/usr/bin/env bash\nprintf '%s\\n' "${name} $*" >> "${calls}"\n${body}\n`);
     await chmod(join(directory, name), 0o755);
   };
   await tool("kit", `own=$(sed -n 's/.*--build-listings \\([^ ]*\\).*/\\1/p' <<< "$*"); [[ -z "$own" ]] || echo "own listings: $(ls "$own")" >> "${calls}"; m=$(sed -n 's/.*--privacy-manifests \\([^ ]*\\).*/\\1/p' <<< "$*"); echo "collects: $(cat "$m"/*)" >> "${calls}"; n=$(grep -c '^kit store' "${calls}"); f="${directory}/answer-$((n - 1))"; cat "$f"; ! grep -q '"error"' "$f"`);
-  await tool("gh", `case "$1 $2" in "issue list") ${input.issuesFail ? "exit 1" : `cat "${directory}/issues"`} ;; "api graphql") echo "${input.closedBy ?? ""}" ;; esac`);
+  await tool("gh", `${input.longReviewsFail ? `case "$*" in *${input.longReviewsFail}*) exit 1 ;; esac; ` : ""}case "$*" in "issue list "*"--label long-review --state all"*) cat "${directory}/long-reviews"; exit ;; esac; case "$1 $2" in "issue list") ${input.issuesFail ? "exit 1" : `cat "${directory}/issues"`} ;; "api graphql") echo "${input.closedBy ?? ""}" ;; esac`);
   await tool("git", `case "$*" in rev-parse*) echo ${input.shallow ?? false} ;; *ls-tree*testflight/20) printf 'App/PrivacyInfo.xcprivacy\\nREADME.md\\n' ;; *ls-tree*) ;; "show testflight/20:App/PrivacyInfo.xcprivacy") echo "<dict/>" ;; show*) ${input.ownListings ? `case "$2" in testflight/20:*) echo '{"version":{}}' ;; *) exit 128 ;; esac` : "exit 128"} ;; *cat-file*unknown*) exit 1 ;; *cat-file*) ;; *--contains*) printf '%b' "${input.fixedTags ?? ""}" ;; *) printf '%b' "${input.tags ?? "testflight/9\\ntestflight/20\\ntestflight/old-3\\n"}" ;; esac`);
   const env = {
     PATH: `${directory}:${process.env.PATH}`, KIT: join(directory, "kit"), BUNDLE_ID: "app.example", PLATFORMS: "IOS", LISTING: join(directory, "listing.json"),
@@ -143,6 +144,35 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     expect(again.asked).not.toContain("--rejection-handled");
     const byHand = await runAction({ answers: [submitted], issues: [rejection("OPEN")] });
     expect(byHand.asked).toMatch(/issue edit 7 .*resubmitted[\s\S]*issue close 7/);
+  });
+
+  it("tells an agent once about a review that takes much longer than normal, without holding releases", async () => {
+    const longReview = { version: "1.3.2", submitted: "2026-12-24T05:43:41Z", submission: "sub-1", waited: "3 days", normal: "Apple says so.", waiting: "1.3.5 (184)" };
+    const left = { state: "under-review", version: "1.3.2", summary: "1.3.2 is IN_REVIEW, so it was left alone." };
+    const late = { result: { ...left, longReview } };
+    const told = (state: string, submitted = longReview.submitted) => ({ number: 12, state, title: "", labels: [], body: `<!-- long-review IOS 1.3.2 ${submitted} -->\nWords` });
+    const { asked } = await runAction({ answers: [late] });
+    expect(asked).toMatch(/issue create -R example\/app --label long-review --title .*IOS 1\.3\.2 --body <!-- long-review IOS 1\.3\.2 2026-12-24T05:43:41Z -->\n.*3 days before.*Apple says so\.\n\nBuild 1\.3\.5 \(184\) waits behind it[\s\S]*submission ID is sub-1\./);
+    expect(asked).not.toMatch(/label (create )?app-review -R|--label app-review --title/);
+    for (const state of ["OPEN", "CLOSED"]) expect((await runAction({ answers: [late], longReviews: [told(state)] })).asked).not.toMatch(/issue (create|close)/);
+    // A fresh review tells nobody, and ends the issue about the last one.
+    const fresh = (await runAction({ answers: [{ result: left }], longReviews: [told("OPEN")] })).asked;
+    expect(fresh).toContain("issue close 12 ");
+    expect(fresh).not.toContain("issue create");
+    expect((await runAction({ answers: [late], longReviews: [told("OPEN", "2026-12-20T00:00:00Z")] })).asked).toMatch(/issue close 12 [\s\S]*issue create/);
+    // Not knowing is no reason to say it is over.
+    const unknown = await runAction({ answers: [{ result: { ...left, reviewNotChecked: "Apple is down" } }], longReviews: [told("OPEN")] });
+    expect(unknown.asked).not.toMatch(/issue (create|close)/);
+    expect(unknown.output).toContain("::warning::");
+    expect((await runAction({ answers: [{ error: { message: "Apple is down" } }], longReviews: [told("OPEN")] })).asked).not.toContain("gh issue close");
+    // Another platform's review is another issue, and a notice GitHub refuses holds up neither platform.
+    const both = { answers: [late, submitted], longReviews: [{ ...told("OPEN"), number: 13, body: "<!-- long-review MAC_OS 1.3.2 2026-12-24T05:43:41Z -->" }], env: { PLATFORMS: "IOS MAC_OS" } };
+    expect((await runAction(both)).asked).toMatch(/issue create .*IOS 1\.3\.2[\s\S]*issue close 13/);
+    for (const longReviewsFail of ["issue list*long-review", "label create", "issue create", "issue close"]) {
+      const { output } = await runAction({ ...both, longReviewsFail: longReviewsFail.replace(" ", "\\ ") });
+      expect(output).toContain("::warning::GitHub refused");
+      expect(output).toContain("MAC_OS: 1.1 (20) is waiting for review.");
+    }
   });
 
   it("files one issue for a release that can't be sent, and closes it when it works again", async () => {

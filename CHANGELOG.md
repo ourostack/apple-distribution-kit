@@ -9,6 +9,7 @@
 
 ## Unreleased
 
+- The `app-store` action opens one `long-review` issue when a version has been with App Review much longer than normal, going by the app's last reviews and Apple's own figure. Before, every run said the version was left alone and ended green, however many days went by, and nobody was told. It holds no releases, and closes by itself when the review is over. `store release` gives the same as `longReview`. See the manual, "Every green build reaches the App Store".
 - `developer keys plan --service apns` makes, downloads and revokes push keys through the same plan, apply and reconcile steps as Sign in with Apple keys. A key is for one app, in `prod` or `sandbox`, unless you ask for `--scope team`. Before, the kit could only make Sign in with Apple keys, so three apps' push keys were made by hand. `keys list` and `keys get` say what each push key reaches. See the manual, "Push keys".
 - `developer` commands that find you signed out of Apple say so in plain words, and their JSON error's `fix` says what to do.
 - The shared TestFlight workflow says on the commit why a build didn't go out: what failed, or that no Mac came. Before, the commit went on saying "On its way to TestFlight". A run with nothing to send says so in a notice titled "Nothing to do".
