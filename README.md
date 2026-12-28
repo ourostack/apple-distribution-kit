@@ -74,4 +74,4 @@ The full table and the `--json` error shape are in the [manual](docs/manual.md#e
 - [App Review](docs/manual.md#app-review-watching-and-reading-rejections): watching a review and reading a rejection.
 - [Guideline 4.8 login services](docs/manual.md#pre-submission-guideline-48-login-services): the check that Sign in with Apple is offered, entitled and first.
 - [CI Signing](docs/manual.md#ci-signing): signing in CI with no certificate created per run.
-- [Apple Developer inspection and guarded SIWA keys](docs/manual.md#apple-developer-inspection-and-guarded-siwa-keys): the `developer` commands.
+- [Apple Developer inspection and guarded keys](docs/manual.md#apple-developer-inspection-and-guarded-keys): the `developer` commands.

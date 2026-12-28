@@ -11,7 +11,7 @@ const artifact = flag("string", "A built package to check.");
 const channel = flag("string", "The channel id in the manifest.", { required: true });
 const teamId = flag("string", "The Apple Developer team id.", { required: true });
 const sessionFile = flag("string", "A private session file made by `developer session import`.", { required: true });
-const environment = flag("string", "A label for the environment, such as test.", { required: true });
+const environment = flag("string", "The environment, exactly as in the plan. A label such as test, except for a push key, where it is prod, sandbox or all.", { required: true });
 const planFile = flag("string", "A private plan file made by a plan command.", { required: true });
 const retries = flag("number", "How many times to retry a failed App Store Connect call.", { min: 1, max: 10 });
 const keychain = flag("string", "The keychain path.", { required: true });
@@ -277,18 +277,20 @@ const declared = [
   }),
   defineCommand({
     name: "developer keys plan",
-    summary: "Plan a developer portal key create, revoke or download, and write the plan to a private file.",
+    summary: "Plan making, revoking or downloading a push (APNs) or Sign in with Apple key, and write the plan to a private file.",
     effect: "private",
     flags: {
       "team-id": teamId,
       "session-file": sessionFile,
       action: flag("enum", "create, revoke or download.", { required: true, values: ["create", "revoke", "download"] }),
-      environment,
-      "primary-app-id": flag("string", "The primary app id."),
-      "primary-app-identifier": flag("string", "The primary app bundle identifier."),
+      service: flag("enum", "What the key is for: sign-in (Sign in with Apple, the default) or apns (push notifications).", { values: ["sign-in", "apns"] }),
+      scope: flag("enum", "Which apps a push key can notify: app (one app, the default) or team (every app the team has).", { values: ["app", "team"] }),
+      environment: flag("string", "For a push key, prod, sandbox or all, and all needs --scope team. Otherwise a label, such as test.", { required: true }),
+      "primary-app-id": flag("string", "Apple's internal id for the app: the id `asc get --path /v1/bundleIds` gives. Leave it out with --scope team."),
+      "primary-app-identifier": flag("string", "The app's bundle identifier. Leave it out with --scope team."),
       "key-name": flag("string", "The key's name."),
       "key-id": flag("string", "The key id, for revoke or download."),
-      output: flag("string", "Where the plan is written."),
+      output: flag("string", "The new private file a download writes the key to."),
       "plan-file": flag("string", "A private plan file, as the other lifecycle commands take."),
     },
   }),
@@ -300,7 +302,7 @@ const declared = [
   }),
   defineCommand({
     name: "developer keys reconcile",
-    summary: "Reconcile a developer portal key plan with the portal, reading the portal first. Applies what is missing.",
+    summary: "Find out whether a key plan took effect after a lost answer. Reads the portal and changes nothing there.",
     effect: "others",
     flags: { "team-id": teamId, environment, "session-file": sessionFile, "plan-file": planFile },
   }),
@@ -330,7 +332,7 @@ const declared = [
   }),
   defineCommand({
     name: "developer services reconcile",
-    summary: "Reconcile a developer portal Services ID plan with the portal. Applies what is missing.",
+    summary: "Find out whether a Services ID plan took effect after a lost answer. Reads the portal and changes nothing there.",
     effect: "others",
     flags: { "team-id": teamId, environment, "session-file": sessionFile, "plan-file": planFile },
   }),
@@ -344,9 +346,9 @@ const PREVIEWS: Readonly<Record<string, readonly [who: string, summary: string]>
   "signing create-certificate": ["everyone who signs builds with this account", "Would create a signing certificate on the Apple account."],
   "signing profiles": ["everyone who installs the app's profiles", "Would fetch and write the provisioning profiles and signing settings."],
   "developer keys apply": ["everyone whose builds use these portal keys", "Would create or revoke the developer portal keys in the plan."],
-  "developer keys reconcile": ["everyone whose builds use these portal keys", "Would apply the missing developer portal keys in the plan."],
+  "developer keys reconcile": ["everyone whose builds use these portal keys", "Would read the portal and record whether the key plan took effect."],
   "developer services apply": ["everyone who signs in with these Services IDs", "Would change the developer portal Services IDs in the plan."],
-  "developer services reconcile": ["everyone who signs in with these Services IDs", "Would apply the missing developer portal Services IDs in the plan."],
+  "developer services reconcile": ["everyone who signs in with these Services IDs", "Would read the portal and record whether the Services ID plan took effect."],
 };
 
 export const commands = declared.map((command) => {

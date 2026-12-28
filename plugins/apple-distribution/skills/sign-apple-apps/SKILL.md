@@ -1,6 +1,6 @@
 ---
 name: sign-apple-apps
-description: Use when signing, notarizing or distributing native Apple apps; configuring certificates, provisioning profiles or notary credentials; inspecting or rotating Apple Developer authentication keys; configuring Sign in with Apple or Services IDs; renewing membership; resolving Gatekeeper failures; or submitting App Store/TestFlight releases.
+description: Use when signing, notarizing or distributing native Apple apps; configuring certificates, provisioning profiles or notary credentials; inspecting or rotating Apple Developer authentication keys; making push notification (APNs) keys; configuring Sign in with Apple or Services IDs; renewing membership; resolving Gatekeeper failures; or submitting App Store/TestFlight releases.
 ---
 
 # Sign Apple Apps
@@ -92,6 +92,12 @@ resource binding, and verified postconditions. An environment label is not an
 Apple-side isolation barrier. Never replay an uncertain create/revoke/one-time
 download: retain its operation identity and reconcile first. Keep private keys in
 the approved secret destination, never in receipts or task cards.
+
+To make a push key, never script the portal: use `developer keys plan --service apns`, then `apply`. It makes a key for
+one app, in `prod` or `sandbox`. `--scope team` makes one that can notify every app the team has, so use it only when
+that is wanted: Apple allows two of those per environment, and 200 one-app keys. Apple gives each file once, so look in
+the vault first, and at `push` in `developer keys list` and `get`, which say what each key reaches. For a push key,
+`--environment` is Apple's own setting and does limit the key. The kit manual's "Push keys" has the whole sequence.
 
 For an existing Services ID, bind both its internal ID and expected identifier:
 

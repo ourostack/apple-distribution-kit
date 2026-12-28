@@ -560,12 +560,12 @@ What each command does:
 
 Do not pass `-allowProvisioningUpdates` or API key arguments to `xcodebuild` with this setup; nothing in the archive or
 export needs Apple's servers.
-## Apple Developer inspection and guarded SIWA keys
+## Apple Developer inspection and guarded keys
 
 The separate `developer` command family uses an explicitly enrolled Apple Developer
 web session, **not** App Store Connect JWT credentials. Inspection stays read-only;
 separate private plan/apply/reconcile commands support scoped Sign in with Apple
-key creation, revocation and one-time download. A separately guarded lane configures
+and push key creation, revocation and one-time download. A separately guarded lane configures
 existing Services IDs as documented below; Services ID creation/deletion, arbitrary
 PATCH and agreement acceptance remain excluded.
 Existing ASC and signing commands are unchanged. Node 22 or newer is required.
@@ -634,7 +634,8 @@ only after HTTP 200, a JSON schema with numeric `resultCode: 0`, and valid keys.
 List uses 50 keys per page, rejects duplicate/non-progressing pages, and fails
 instead of silently returning partial data at the 100-page limit. Get verifies the
 returned key ID. Summaries contain only `keyId`, `keyName`, validated `serviceIds`,
-`canDownload` and `canRevoke`; service configurations, creator identity and private
+`canDownload`, `canRevoke` and, for a push key, `push` with its scope, environment and (from `get`) apps; other
+service configurations, creator identity and private
 key payloads are never returned.
 
 Only the supported pinned Developer paths receive credentials; no arbitrary URL,
@@ -689,7 +690,62 @@ JSON CLI success uses `{ ok: true, result }`; errors use
 2, and failed inspection or a human gate exits 5. Import reports only enrollment,
 not live readiness. Neither library nor CLI returns arbitrary portal JSON.
 
-## SIWA plan / apply / reconcile
+## Push keys
+
+`--service apns` plans a key that sends push notifications. The steps, the private files and the rules about lost
+answers are the ones for Sign in with Apple keys, in the next section.
+
+First find the app's internal id. It is the `id` in this answer, not the bundle identifier:
+
+```sh
+apple-distribution-kit asc get --path /v1/bundleIds --query "filter[identifier]=org.example.primary" --json
+```
+
+Then make the key, and download it into a new private file:
+
+```sh
+apple-distribution-kit developer keys plan --service apns \
+  --action create --key-name "Example Push" \
+  --team-id TEAM123456 --environment prod \
+  --primary-app-id APP1234567 --primary-app-identifier org.example.primary \
+  --session-file "$HOME/.apple-developer-session/session.json" \
+  --plan-file "$HOME/.apple-developer-session/push-create.json" --json
+
+apple-distribution-kit developer keys apply \
+  --team-id TEAM123456 --environment prod \
+  --session-file "$HOME/.apple-developer-session/session.json" \
+  --plan-file "$HOME/.apple-developer-session/push-create.json" --json
+
+# The key id is in the answer to apply.
+apple-distribution-kit developer keys plan --service apns \
+  --action download --key-id ABC123DE45 \
+  --output "$HOME/.apple-developer-session/push.p8" \
+  --team-id TEAM123456 --environment prod \
+  --primary-app-id APP1234567 --primary-app-identifier org.example.primary \
+  --session-file "$HOME/.apple-developer-session/session.json" \
+  --plan-file "$HOME/.apple-developer-session/push-download.json" --json
+
+apple-distribution-kit developer keys apply \
+  --team-id TEAM123456 --environment prod \
+  --session-file "$HOME/.apple-developer-session/session.json" \
+  --plan-file "$HOME/.apple-developer-session/push-download.json" --json
+```
+
+Apple gives the file once. Put it in your vault, check that it's there, then delete the file.
+
+- For a push key, `--environment` is Apple's own setting, not a label: `prod`, `sandbox` or `all`.
+- A key is for one app unless you pass `--scope team`. Apple makes a key for one app work in one environment, so an
+  app that needs both takes two keys.
+- A key with `--scope team` can notify every app the team has, and may use `all`. It takes no primary app. Choose it
+  only when that reach is what you want.
+- [Apple allows](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns)
+  200 one-app keys for each environment, but only two whole-team keys. When there's no room, apply answers `key_limit`.
+  Revoke one that nothing uses, then plan again under a new name: the plan that was refused stays closed.
+- To see which push keys exist, run `keys list`. A push key has `push`, with its scope and environment. `keys get` adds
+  the apps it can notify.
+- If you're signed out, plan says so and writes nothing.
+
+## Sign in with Apple plan / apply / reconcile
 
 These commands bind one explicit team, primary internal App ID, unprefixed primary
 bundle identifier and declared environment. **Environment is a bounded intent
@@ -912,7 +968,8 @@ body, postcondition or persistence outcomes remain `state: "uncertain"` with no
 automatic PATCH retry. Read-only reconcile can verify the full intended
 postcondition or retain uncertainty; agreement/sign-in failures keep their
 native manual gates. CLI uncertainty is `{ok:false,result:{state:"uncertain",
-...}}` with exit 5. Pre-effect refusals use the existing sanitized error
+...},message}` with exit 5; `message` says why, when that's known, and goes to
+stderr without `--json`. Pre-effect refusals use the existing sanitized error
 envelope. Public outputs contain resource/configuration metadata, never cookies,
 CSRF, raw server objects, creator information or private paths.
 Once a pending intent exists, reconciliation session-load failures also retain
