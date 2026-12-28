@@ -1,6 +1,6 @@
 ---
 name: sign-apple-apps
-description: Use when signing, notarizing or distributing native Apple apps; configuring certificates, provisioning profiles or notary credentials; inspecting or rotating Apple Developer authentication keys; making push notification (APNs) keys; configuring Sign in with Apple or Services IDs; renewing membership; resolving Gatekeeper failures; or submitting App Store/TestFlight releases.
+description: Use when signing, notarizing or distributing native Apple apps; configuring certificates, provisioning profiles or notary credentials; inspecting or rotating Apple Developer authentication keys; making push notification (APNs) keys; configuring Sign in with Apple or Services IDs; renewing membership; resolving Gatekeeper failures; adding TestFlight testers; turning on app capabilities (App ID entitlements); or submitting App Store/TestFlight releases.
 ---
 
 # Sign Apple Apps
@@ -397,6 +397,15 @@ metadata to the manifest and pass `--beta-app-review-detail-id`; then expect a
 `POST /v1/betaAppReviewSubmissions` request. Keep the dry-run artifact in the
 review bundle; it is the cleanest way for another agent to audit exactly what
 will happen before Apple state changes.
+
+To add a person to a TestFlight group, or turn on a capability for an app (push notifications, Sign in with Apple, app
+groups), use the kit's commands instead of writing your own App Store Connect calls. Preview with `--dry-run`, then run
+the same line without it:
+
+```bash
+scripts/apple-distribution-kit.sh testflight add-tester --bundle-id <bundle-id> --email <email> --group "Internal Testers" --dry-run
+scripts/apple-distribution-kit.sh signing enable-capability --bundle-id <bundle-id> --capability PUSH_NOTIFICATIONS --dry-run
+```
 
 ## App Store Connect Submission Lane
 

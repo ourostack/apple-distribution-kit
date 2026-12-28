@@ -537,7 +537,7 @@ function summarizeCertificate(resource: JsonRecord): CertificateSummary {
   };
 }
 
-async function listAll(client: AppStoreConnectClient, path: string, query: Record<string, string>): Promise<JsonRecord[]> {
+export async function listAll(client: AppStoreConnectClient, path: string, query: Record<string, string>): Promise<JsonRecord[]> {
   const resources: JsonRecord[] = [];
   let next: string | undefined = path;
   let nextQuery: Record<string, string> = query;

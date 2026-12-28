@@ -202,6 +202,17 @@ The TestFlight request builder covers the App Store Connect resources exposed by
 Apple's OpenAPI spec: beta groups, beta build localizations, build beta details,
 beta app review details/submissions, and build beta notifications.
 
+### Add a tester
+
+```bash
+apple-distribution-kit testflight add-tester \
+  --bundle-id app.example --email riley@example.com --group "Example Internal" --dry-run
+```
+
+`--dry-run` reads the app and the group from Apple, says what would change and changes nothing. Run it again without
+`--dry-run` to add them. Someone already in the group is left alone. A wrong group name is refused with the names the
+app has. Only users of the App Store Connect account can join an internal group. An external group takes people from outside it.
+
 ## Every green change reaches testers
 
 Set this up with an iPhone or iPad app's first build, so nobody ever has to send one by hand. Every change to the app that passes its checks on main goes to its internal TestFlight testers by itself, with the version and build number worked out, and a commit is never sent twice.
@@ -491,6 +502,22 @@ gh secret set APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD --org <org> --visibility a
 
 Use `--repo <owner/name>` instead of `--org` for a repository outside the organization. To renew, create a new
 certificate and replace both secrets; the next run creates fresh profiles for it automatically.
+
+### Turn on a capability for an app
+
+```bash
+apple-distribution-kit signing enable-capability \
+  --bundle-id app.example --capability PUSH_NOTIFICATIONS --dry-run
+```
+
+`--dry-run` reads the app from Apple, says what would change and changes nothing. Run it again without `--dry-run` to
+turn the capability on. One that is on already is left alone. `signing enable-capability --help` lists the names Apple
+uses; Sign in with Apple is `APPLE_ID_AUTH`.
+
+Turning one on makes the app's existing provisioning profiles invalid. `signing profiles` makes new ones. App groups,
+iCloud containers and merchant ids are then chosen in Xcode or on developer.apple.com, and the command says so. Sign in
+with Apple is turned on with the app as its own primary, Data Protection as complete protection, and iCloud with
+CloudKit support.
 
 ### Use it in a workflow
 
