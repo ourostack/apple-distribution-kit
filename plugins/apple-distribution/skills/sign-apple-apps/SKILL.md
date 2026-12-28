@@ -43,9 +43,13 @@ not source files:
 ## Agent-First Apple Operations
 
 Use terminal commands for routine operations, not browser controls. Discover the
-installed kit's capabilities with `apple-distribution-kit --help`; missing commands
-are a kit capability/version gap, not evidence that Apple needs a human. Reuse or
-extend the shared kit instead of creating another task-local portal script.
+installed kit's capabilities with `apple-distribution-kit --help`. This skill updates
+separately from the kit, so if a command it names is missing, run
+`apple-distribution-kit update` and try again. If `update` is missing too, find the
+kit's clone from `readlink "$(command -v apple-distribution-kit)"` and run
+`git pull --ff-only && npm ci && npm run build` there once. A command still missing
+after that is a gap in the kit, not evidence that Apple needs a human. Reuse or extend
+the shared kit instead of creating another task-local portal script.
 
 Keep the two authentication lanes separate:
 

@@ -22,6 +22,12 @@ const screenshots = flag("string", "The folder of screenshots for a whole listin
 
 const declared = [
   defineCommand({
+    name: "update",
+    summary: "Bring this copy of the kit to the newest version, when a command or flag you were told about is missing. If the new version doesn't build, the one you have is kept.",
+    effect: "private",
+    output: "{ ok, result: { updated, commit, summary } }",
+  }),
+  defineCommand({
     name: "manifest validate",
     summary: "Validate the distribution manifest and say whether it is valid.",
     effect: "private",
