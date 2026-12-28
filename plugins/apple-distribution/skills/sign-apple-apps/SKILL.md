@@ -68,13 +68,17 @@ apple-distribution-kit developer keys get --team-id "$APPLE_TEAM_ID" --session-f
 With no session, or one that has ended, enroll one. If your team has given its agents a browser for the Apple account,
 use that: look in the team's own notes for how it signs in, and for a command that does all of this. Ask a person to
 sign in only when there is no such browser, or Apple wants something only they have. Sign in with it, write its cookies
-to a private file, exactly as Playwright's `context.cookies()` lists them, and import that file into a new session file:
+for Apple's Developer pages to a private file, exactly as Playwright's
+`context.cookies("https://developer.apple.com/services-account/QH65B2/")` lists them, and import that file into a
+new session file:
 
 ```bash
 apple-distribution-kit developer session import --team-id "$APPLE_TEAM_ID" --session-file "$APPLE_DEVELOPER_SESSION" --input "$APPLE_BROWSER_COOKIES" --json
 ```
 
-The kit keeps only the cookies Apple's Developer pages use. Delete the cookie file afterwards. Use only a browser you
+The kit keeps only the cookies Apple's Developer pages use. Delete the cookie file afterwards, then run
+`developer status`: import asks Apple nothing, so only that shows the session works. If import refuses the list as
+`team_mismatch`, the kit is an old build: update it. Use only a browser you
 were given; do not scan or decrypt other profiles. A session lasts some hours, then needs the same again.
 Never place cookies in argv, screenshots, logs or Git. The current kit store is
 plaintext owner-only macOS/Linux storage, not encrypted Keychain storage; its
@@ -127,7 +131,8 @@ sign-in. This lane does not create/delete Services IDs or manage consent grants.
 
 Stop for the operator for:
 
-- Apple Developer Program enrollment, renewal, payment, identity verification, Apple ID password, 2FA, CAPTCHA, or support contact.
+- Apple Developer Program enrollment, renewal, payment, identity verification, CAPTCHA, or support contact.
+- Apple ID password or 2FA, unless your team's notes give its agents a way to sign in to that account. Then use it, and don't ask.
 - Creating/downloading certificates or API keys if the Apple portal requires private account prompts.
 - App Store Connect agreements, app ownership, or app-transfer decisions.
 - App Review contact phone number. Apple requires `contactPhone` in international `+<country code> ...` format before review details can be created; never invent or scrape a personal phone number.
@@ -466,8 +471,8 @@ enrollment may reuse an authenticated browser, but subsequent operations must no
 depend on navigating, rendering or clicking its UI. API resources require their
 own success schemas; do not infer a write contract from a guessed endpoint.
 
-Use browser interaction for genuine Apple account/password/2FA/CAPTCHA/payment
-or agreement gates, and for a specifically verified portal-only flow. Missing
+Use browser interaction for signing in the way your team's notes give its agents, for genuine
+Apple account/password/2FA/CAPTCHA/payment or agreement gates, and for a specifically verified portal-only flow. Missing
 tool coverage or an authentication-transfer fault goes back to the reusable
 adapter, not straight to an operator click handoff. Preserve the already-owned
 signed-in context while diagnosing it.
