@@ -344,7 +344,7 @@ describe("releaseToAppStore", () => {
       const fake = fakeStore(mac);
       await expect(run(fake, { now: Date.parse("2026-12-27T21:55:00Z"), builds: ["160", "184"] })).resolves.toMatchObject({
         state: "under-review",
-        longReview: { version: "1.3.2", submitted: "2026-12-24T05:43:41Z", waited: "3 days", waiting: "1.3.5 (184)", normal: expect.stringContaining("90%") },
+        longReview: { version: "1.3.2", submitted: "2026-12-24T05:43:41Z", submission: "2026-12-24T05:43:41Z", waited: "3 days", waiting: "1.3.5 (184)", normal: expect.stringContaining("90%") },
         summary: expect.stringMatching(/left alone.*was sent 3 days ago.*1\.3\.5 \(184\) waits behind it/)
       });
       expect(fake.writes).toEqual([]);

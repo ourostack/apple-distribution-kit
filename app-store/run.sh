@@ -75,7 +75,9 @@ open_issue() { # open_issue TITLE BODY
 }
 
 issues="$(gh issue list -R "$GITHUB_REPOSITORY" --label app-review --state all --limit 200 --json number,state,title,body,closedAt,labels)"
-long_reviews="$(gh issue list -R "$GITHUB_REPOSITORY" --label long-review --state all --limit 200 --json number,state,body)"
+# Telling an agent about a long review never holds up a release, so a problem with it is only a warning.
+not_told="::warning::GitHub refused something about the long-review issues. The next run tries again."
+long_reviews="$(gh issue list -R "$GITHUB_REPOSITORY" --label long-review --state all --limit 200 --json number,state,body)" || { long_reviews=""; echo "$not_told"; }
 for platform in $PLATFORMS; do
   stuck="App Store release is stuck ($platform)"
   stuck_number="$(jq -r --arg title "$stuck" 'map(select(.title == $title and .state == "OPEN")) | first // empty | .number' <<< "$issues")"
@@ -124,17 +126,17 @@ App Review rejected this version. App Store releases wait until this issue is cl
     [[ "$(jq -r .state <<< "$issue")" == CLOSED ]] || gh issue close "$number" -R "$GITHUB_REPOSITORY" --comment "This version is no longer rejected: $(field summary)"
   fi
 
-  if [[ "$ok" == true && -z "$(field reviewNotChecked)" ]]; then
+  if [[ "$ok" == true && -n "$long_reviews" && -z "$(field reviewNotChecked)" ]]; then
     # One issue for each time a version is sent, open or closed, so nobody hears about the same review twice.
     long=""
     [[ -z "$(field longReview.version)" ]] || long="<!-- long-review $platform $(field longReview.version) $(field longReview.submitted) -->"
     over="$(jq -r --arg platform "<!-- long-review $platform " --arg long "$long" \
       'map(select(.state == "OPEN" and (.body | contains($platform)) and ($long == "" or (.body | contains($long) | not)))) | first // empty | .number' <<< "$long_reviews")"
-    [[ -z "$over" ]] || gh issue close "$over" -R "$GITHUB_REPOSITORY" --comment "That review is over: $(field summary)"
+    [[ -z "$over" ]] || gh issue close "$over" -R "$GITHUB_REPOSITORY" --comment "That review is over: $(field summary)" || echo "$not_told"
     if [[ -n "$long" ]] && ! jq -e --arg long "$long" 'any(.[]; .body | contains($long))' <<< "$long_reviews" > /dev/null; then
       behind="No newer build waits behind it."
       [[ -z "$(field longReview.waiting)" ]] || behind="Build $(field longReview.waiting) waits behind it. The newest build goes out by itself once this version is live."
-      gh label create long-review -R "$GITHUB_REPOSITORY" --force --color fbca04 --description "App Review is taking much longer than normal. It holds no releases"
+      gh label create long-review -R "$GITHUB_REPOSITORY" --force --color fbca04 --description "App Review is taking much longer than normal. It holds no releases" &&
       gh issue create -R "$GITHUB_REPOSITORY" --label long-review --title "App Review is taking much longer than normal with $platform $(field longReview.version)" --body "$long
 $platform $(field longReview.version) was sent to App Review at $(field longReview.submitted), $(field longReview.waited) before this issue was opened. $(field longReview.normal)
 
@@ -142,12 +144,12 @@ $behind
 
 Nobody has checked yet whether Apple has written: its API doesn't say.
 
-1. Read Apple's messages about this version: [how to read them](https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#reading-app-reviews-reason).
+1. Read Apple's messages about this version: [how to read them](https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#reading-app-reviews-reason). The submission ID is $(field longReview.submission).
 2. If Apple asked for something, get the answer ready. Sending it, or writing to Apple at all, needs the account owner's yes first.
 3. If Apple wrote nothing, leave the version alone. Taking it back sends it to the end of Apple's queue.
 4. Say here what you found, without copying Apple's messages if this repository is public, and close this issue once there is nothing left to do.
 
-This issue holds no releases. It closes by itself when the review is over, and there won't be another one about this review."
+This issue holds no releases. It closes by itself when the review is over, and there won't be another one about this review." || echo "$not_told"
     fi
   fi
 

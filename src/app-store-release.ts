@@ -45,7 +45,7 @@ export interface AppStoreRelease {
   notGivenToTesters?: string;
   /** Only when an app's first version was rejected, since nothing compares its privacy answers: the data types the newest build declares. */
   privacyToCheck?: string[];
-  /** Only when a version has been with App Review much longer than the app's reviews normally take. */
+  /** Only when a version has been with App Review much longer than normal, going by the app's last reviews and Apple's own figure. */
   longReview?: LongReview;
   /** Why the length of the review could not be checked. Nothing else depends on it. */
   reviewNotChecked?: string;
@@ -55,6 +55,8 @@ export interface LongReview {
   version: string;
   /** When it was sent to App Review, as Apple gives it. It tells one review of a version from the next. */
   submitted: string;
+  /** The review submission's ID, which reading Apple's messages needs. */
+  submission: string;
   /** How long it has been there, such as "3 days". */
   waited: string;
   /** What that was compared with, as a sentence. */
@@ -326,7 +328,7 @@ async function sayIfLong(client: AppStoreConnectClient, appId: string, input: Re
  */
 async function readLongReview(client: AppStoreConnectClient, appId: string, input: ReleaseInput, version: Version, versions: readonly Version[]): Promise<LongReview | undefined> {
   const sent = list(await client.get("/v1/reviewSubmissions", { "filter[app]": appId, "filter[platform]": input.platform, include: "appStoreVersionForReview", limit: "200" }))
-    .map((raw) => ({ of: related(raw, "appStoreVersionForReview"), submitted: String(attributes(raw).submittedDate), at: Date.parse(String(attributes(raw).submittedDate)) }))
+    .map((raw) => ({ id: String(raw.id), of: related(raw, "appStoreVersionForReview"), submitted: String(attributes(raw).submittedDate), at: Date.parse(String(attributes(raw).submittedDate)) }))
     .filter(({ of, at }) => of !== undefined && !Number.isNaN(at)).sort((a, b) => a.at - b.at);
   const current = sent.filter(({ of }) => of === version.id).at(-1);
   if (!current) throw new Error("App Store Connect doesn't say when it was sent.");
@@ -341,7 +343,7 @@ async function readLongReview(client: AppStoreConnectClient, appId: string, inpu
   const attached = await attachedBuild(client, version.id);
   const next = (await readBuilds(client, appId, input.platform)).find((build) => build.id === attached || mayGoPublic([build], input));
   return {
-    version: version.version, submitted: current.submitted, waited: inWords(waited),
+    version: version.version, submitted: current.submitted, submission: current.id, waited: inWords(waited),
     normal: 3 * usual < 72 * HOUR ? `This app's last reviews normally took ${inWords(usual + HOUR)} at most.` : "Apple says it finishes 90% of reviews in less than 48 hours.",
     ...(next && next.id !== attached ? { waiting: `${next.version} (${next.number})` } : {})
   };

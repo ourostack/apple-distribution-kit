@@ -60,7 +60,7 @@ const declared = [
       "review-notes": flag("string", "A text file that replaces the notes App Review reads, such as the answers it asked for. Without it the notes stay as they are."),
       config,
     },
-    output: "{ ok, result: { state, summary, version, build, plainWhatsNew, takenOut, listingChanges, picturesLeftAlone, notGivenToTesters, privacyToCheck, longReview: { version, submitted, waited, normal, waiting }, reviewNotChecked } }",
+    output: "{ ok, result: { state, summary, version, build, plainWhatsNew, takenOut, listingChanges, picturesLeftAlone, notGivenToTesters, privacyToCheck, longReview: { version, submitted, submission, waited, normal, waiting }, reviewNotChecked } }",
   }),
   defineCommand({
     name: "store preview-listing",
