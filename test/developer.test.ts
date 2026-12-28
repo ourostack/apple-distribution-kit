@@ -107,7 +107,71 @@ describe("Developer read-only transport", () => {
   });
 
   it("sanitizes network failures", async () => {
-    await expect(client(async () => { throw new Error(secret); }).status()).rejects.toMatchObject({ code: "network_error" });
+    const fetch = vi.fn(async () => { throw new Error(secret); });
+    await expect(client(fetch).status()).rejects.toMatchObject({ code: "network_error" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["status", "list"] as const)("retries a timed-out %s read once", async operation => {
+    let controller: AbortController;
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      controller = new AbortController();
+      return controller.signal;
+    });
+    let calls = 0;
+    try {
+      const c = client(async () => {
+        if (++calls === 1) { controller.abort(); throw new Error(secret); }
+        return response({ resultCode: 0, keys: [] });
+      });
+      expect(await (operation === "status" ? c.status() : c.keys.list())).toBeDefined();
+      expect(calls).toBe(2);
+    } finally { timeout.mockRestore(); }
+  });
+
+  it("retries a stalled body without accepting its cookies", async () => {
+    let controller: AbortController;
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      controller = new AbortController();
+      return controller.signal;
+    });
+    const file = path(`body-retry-${resources.length}.json`);
+    const s = kit.importDeveloperSession({ teamId, input: enrollment(), sessionFile: file });
+    let calls = 0;
+    try {
+      const c = kit.createDeveloperClient({ teamId, session: s, fetch: async () => {
+        if (++calls === 1) return new Response(new ReadableStream({
+          pull() { controller.abort(); }
+        }), { headers: { "content-type": "application/json", "set-cookie": "session=UNVALIDATED; Secure; Path=/" } });
+        return response({ resultCode: 0, keys: [] }, 200, { "set-cookie": "session=VERIFIED; Secure; Path=/" });
+      } });
+      await c.status();
+      expect(calls).toBe(2);
+      expect(kit.loadDeveloperSession({ teamId, sessionFile: file }).cookieHeader("account/auth/key/list")).toContain("session=VERIFIED");
+    } finally { timeout.mockRestore(); }
+  });
+
+  it.each([true, false])("explains an exhausted read timeout in the CLI (json=%s)", async json => {
+    const file = path(`timeout-${resources.length}.json`);
+    kit.importDeveloperSession({ teamId, input: enrollment(), sessionFile: file });
+    let controller: AbortController;
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      controller = new AbortController();
+      return controller.signal;
+    });
+    let calls = 0;
+    let output = "";
+    const cli = kit.createCli({ stdout: v => { output += v; }, stderr: v => { output += v; } }, {
+      developer: { fetch: async () => { calls++; controller.abort(); throw new Error(secret); } }
+    });
+    try {
+      expect(await cli(["developer", "status", "--team-id", teamId, "--session-file", file, ...(json ? ["--json"] : [])])).toBe(5);
+      const error = json ? JSON.parse(output).error : JSON.parse(output);
+      expect(error).toMatchObject({ code: "timeout", message: expect.stringContaining("Apple didn't answer in time"),
+        fix: expect.stringContaining("safe to run the same command again") });
+      expect(calls).toBe(2);
+      expect(output).not.toContain(secret);
+    } finally { timeout.mockRestore(); }
   });
 
   it("rejects wrong-ID and multiple-key get results", async () => {

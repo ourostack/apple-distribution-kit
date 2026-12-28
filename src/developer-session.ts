@@ -19,7 +19,7 @@ export type DeveloperErrorCode =
   | "session_store_busy"
   | "unsupported_platform" | "agreement_required"
   | "team_mismatch" | "session_expired" | "sign_in_required" | "permission_denied"
-  | "redirect_rejected" | "network_error" | "http_error" | "apple_error"
+  | "redirect_rejected" | "network_error" | "timeout" | "http_error" | "apple_error"
   | "invalid_response" | "pagination_non_progress" | "pagination_limit"
   | DeveloperLifecycleErrorCode;
 export type DeveloperLifecycleErrorCode =
@@ -27,6 +27,7 @@ export type DeveloperLifecycleErrorCode =
   | "scope_mismatch" | "operation_pending" | "invalid_operation" | "unsafe_output" | "key_limit";
 
 const EXPLANATIONS: Partial<Record<DeveloperErrorCode, string>> = {
+  timeout: "Apple didn't answer in time.",
   sign_in_required: "You are signed out of Apple Developer.",
   session_expired: "The saved Apple Developer session has expired, so you are signed out.",
   key_limit: "The team already has as many keys of this kind as Apple allows. Revoke one that nothing uses, then plan again under a new name."

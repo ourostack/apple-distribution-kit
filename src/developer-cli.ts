@@ -126,17 +126,25 @@ export async function developerCommand(io: CliIo, args: string[], dependencies: 
       const client = createDeveloperClient({ teamId, session, ...(dependencies.fetch ? { fetch: dependencies.fetch } : {}) });
       result = command === "status" ? await client.status() : command === "keys list" ? await client.keys.list() : await client.keys.get(options.get("--key-id")!);
     }
-    const { state, errorCode } = result as { state?: string; errorCode?: DeveloperErrorCode };
+    const { state, errorCode, action } = result as { state?: string; errorCode?: DeveloperErrorCode; action?: string };
     const uncertain = state === "uncertain";
-    const message = uncertain && errorCode ? new DeveloperError(errorCode).detail : undefined;
-    io.stdout(`${JSON.stringify(json ? { ok: !uncertain, result, ...(message ? { message } : {}) } : result, null, 2)}\n`);
+    const fix = uncertain && errorCode === "timeout" ?
+      command.startsWith("keys ") && action === "download" ?
+        "Do not repeat the one-time download. Check the recovery file as described in the manual; reconciliation cannot verify the download." :
+      command.endsWith("reconcile") ? "It is safe to run the same reconcile command again." :
+        `Do not repeat apply: the change may have happened. Run developer ${command.startsWith("keys ") ? "keys" : "services"} reconcile with the same scope and plan file.` :
+      undefined;
+    const detail = uncertain && errorCode ? new DeveloperError(errorCode).detail : undefined;
+    const message = detail && fix ? `${detail} ${fix}` : detail;
+    io.stdout(`${JSON.stringify(json ? { ok: !uncertain, result, ...(message ? { message } : {}), ...(fix ? { fix } : {}) } : result, null, 2)}\n`);
     if (message && !json) io.stderr(`${message}\n`);
     return uncertain ? EXIT.unavailable : EXIT.ok;
   } catch (error) {
     const safe = error instanceof DeveloperError ? error : new DeveloperError("invalid_session");
-    const envelope = { code: safe.code, message: safe.message, ...(safe.requiresHuman ? { requiresHuman: safe.requiresHuman } : {}) };
+    const fix = safe.code === "timeout" ? "It is safe to run the same command again." : safe.requiresHuman?.message ?? safe.detail;
+    const envelope = { code: safe.code, message: safe.message, ...(safe.code === "timeout" ? { fix } : {}), ...(safe.requiresHuman ? { requiresHuman: safe.requiresHuman } : {}) };
     const exit = safe.code === "invalid_arguments" ? EXIT.usage : EXIT.unavailable;
-    if (json) io.stdout(`${JSON.stringify({ error: { code: safe.code, exit, thing: "apple-distribution-kit developer", problem: safe.message, fix: safe.requiresHuman?.message ?? safe.detail ?? null, message: safe.message, ...(safe.requiresHuman ? { requiresHuman: safe.requiresHuman } : {}) } }, null, 2)}\n`);
+    if (json) io.stdout(`${JSON.stringify({ error: { code: safe.code, exit, thing: "apple-distribution-kit developer", problem: safe.message, fix: fix ?? null, message: safe.message, ...(safe.requiresHuman ? { requiresHuman: safe.requiresHuman } : {}) } }, null, 2)}\n`);
     else io.stderr(`${JSON.stringify(envelope)}\n`);
     return exit;
   }

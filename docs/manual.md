@@ -709,7 +709,10 @@ key payloads are never returned.
 Only the supported pinned Developer paths receive credentials; no arbitrary URL,
 mutation path or raw request interface is exported. Redirects are
 never followed, each request has a 15-second timeout, and exceptions/server strings
-are replaced by stable `DeveloperError.code` values. HTTP 401, recognized Apple
+are replaced by stable `DeveloperError.code` values. A timed-out read is tried
+once more with a fresh 15-second limit; other network failures are not retried.
+After both read attempts time out, `timeout` says Apple did not answer and it is
+safe to run the same command again. HTTP 401, recognized Apple
 login redirects and HTML responses require manual sign-in; an empty/expired jar
 also returns a native `RequiresHuman` sign-in gate. HTTP 403 is `permission_denied`,
 not assumed to be 2FA. The verified numeric Apple `resultCode: 2100` returns
@@ -877,8 +880,12 @@ creation. Directory descriptors close even when fsync fails, and a failed
 durability barrier prevents vendor effects.
 
 There is **no automatic retry** of create, revoke or download, including network,
-HTTP, body/schema, postcondition or post-request disk failures. An unresolved
-same-resource effect also blocks fresh plans; pending is not treated as absent.
+HTTP, body/schema, postcondition or post-request disk failures. A timeout after
+an effect produces an uncertain receipt: do not repeat apply;
+run `developer keys reconcile` with the same scope and plan file instead.
+An uncertain download needs the local recovery inspection described below;
+reconciliation cannot verify it. An unresolved same-resource effect also blocks
+fresh plans; pending is not treated as absent.
 Completed replays return the persisted receipt without vendor I/O. Reconcile is
 read-only: a uniquely named, exactly bound created key can settle creation; a
 complete inventory proving exact target absence can settle revocation. No visible
