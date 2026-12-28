@@ -351,6 +351,9 @@ describe("releaseToAppStore", () => {
       // Taking it back and sending it again started the wait again, so the first time it was sent doesn't count.
       expect(await at(mac, "2026-12-27T04:00:00Z")).not.toHaveProperty("longReview");
       expect(await at(mac, "2026-12-24T09:00:00Z")).not.toHaveProperty("longReview");
+      const justNow = await run(fakeStore({ ...mac, submissions: [sent("V3", new Date().toISOString())] }));
+      expect(justNow).not.toHaveProperty("longReview");
+      expect(justNow).not.toHaveProperty("reviewNotChecked");
       expect((await at(mac, "2026-12-27T21:55:00Z", { builds: ["160"] })).longReview).not.toHaveProperty("waiting");
       expect((await at({ ...mac, builds: [] }, "2026-12-27T21:55:00Z")).longReview).not.toHaveProperty("waiting");
     });
