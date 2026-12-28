@@ -1,5 +1,5 @@
 // What .github/workflows/testflight.yml asks of git, GitHub and Apple, around ship.sh:
-//   pick                              the commit of main to send, in the step's outputs, or the reason there is none
+//   pick                              the commit of main to send and its What to Test, in the step's outputs, or the reason there is none
 //   settings <settings> <bundle id>   the app's version, team and entitlements file, from xcodebuild's settings
 //   number                            the next build number
 //   entitlements <settings> <folder>  puts back what an unsigned archive lost
@@ -10,14 +10,15 @@
 // GitHub can refuse the tag on a commit behind main, so the status is what counts.
 // A run that sent nothing says which kind it was in a notice's title. ourostack/.github's tools/waiting/waiting.mjs has the words.
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as rest } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { NO_NOTES, whatToTest } from "./notes.mjs";
 
 const HELD = "distribution/testflight-held.txt";
-const NOTES = "distribution/what-to-test.txt";
 const run = (command, ...args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 1e8 }).trim();
 const gh = (...args) => JSON.parse(run("gh", "api", ...args));
 const repo = process.env.GITHUB_REPOSITORY;
@@ -44,7 +45,7 @@ export function choose({ commits, out, passed, changed, tries }) {
   if (!sha) return { why: "no commit after the last build has passed its checks" };
   if (last >= 0 && !changed(commits[last], sha)) return { why: "nothing the app is built from has changed since the last build" };
   if (tries(sha) >= 2) return { why: `${sha} was tried twice and didn't get out, so it waits for the next change. To try it again, run this workflow by hand` };
-  return { sha, why: "it passed its checks, and its app is new" };
+  return { sha, since: commits[last], why: "it passed its checks, and its app is new" };
 }
 
 const status = (sha, state, description) => run("gh", "api", `repos/${repo}/statuses/${sha}`, "--silent", "-f", "context=TestFlight", "-f", `state=${state}`, "-f", `description=${description}`,
@@ -105,7 +106,7 @@ const does = {
     const commits = run("git", "rev-list", "--first-parent", "-n", "300", "HEAD").split("\n");
     const green = process.env.CHECKS.split(/\s+/).filter(Boolean).map((file) =>
       new Set(gh(`repos/${repo}/actions/workflows/${file}/runs?branch=${run("git", "branch", "--show-current")}&event=push&status=success&per_page=100`).workflow_runs.map(({ head_sha }) => head_sha)));
-    const { sha, why } = choose({
+    const { sha, since, why } = choose({
       commits, out: sentCommits(commits), passed: (sha) => green.every((passed) => passed.has(sha)),
       changed: (a, b) => run("git", "diff", "--name-only", a, b, "--", ...process.env.APP.split(/\s+/).filter(Boolean), ":!*.md") !== "",
       // Counted when a try starts, so one whose Mac died counts too.
@@ -113,8 +114,14 @@ const does = {
     });
     if (!sha) return call("Nothing to do", `No build: ${why}.`);
     status(sha, "pending", "On its way to TestFlight");
-    appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\n`);
+    let text = NO_NOTES, warning = "";
+    // A problem with the notes is no reason to keep the build from testers.
+    try { ({ text, warning } = whatToTest(sha, since)); } catch (error) { warning = `Reading the notes failed: ${(error.stderr || error.message).trim().replace(/\s+/g, " ")}.`; }
+    const end = randomUUID();
+    appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nwhat-to-test<<${end}\n${text}\n${end}\n`);
     tell(`Sending ${sha}: ${why}.`);
+    tell(`\nWhat to Test:\n\n${text}`);
+    if (warning) console.log(`::warning title=Testers can't see what's new::${warning} See the kit's manual, "Tell testers what's new".`);
   },
   ended(sha) {
     // The build may be out although a later step failed, and then its commit goes on saying so.
@@ -161,15 +168,14 @@ const does = {
       if (["FAILED", "INVALID"].includes(found?.attributes.processingState)) throw new Error(`Apple says build ${build} is ${found.attributes.processingState}.`);
       return found?.attributes.processingState === "VALID" && found.id;
     });
-    if (existsSync(NOTES)) {
-      // Before testers have the build. A problem with its notes is no reason to keep it from them.
-      try {
-        const { executeTestFlightRequests } = await import("../dist/testflight.js");
-        const { attributes } = (await client.get(`/v1/apps/${app}`)).data;
-        const { takenOut } = await executeTestFlightRequests({ client, requests: [notesFor(id, attributes.primaryLocale, readFileSync(NOTES, "utf8"))] });
-        console.log(`Testers see ${NOTES} as What to Test${takenOut ? `, without ${takenOut.join(" ")}, which Apple refused` : ""}.`);
-      } catch (error) { console.log(`::warning::Build ${build} has no What to Test: ${error.message.replace(/\s+/g, " ")}`); }
-    }
+    const words = process.env.WHAT_TO_TEST?.trim() || NO_NOTES;
+    // Before testers have the build. A problem with its notes is no reason to keep it from them.
+    try {
+      const { executeTestFlightRequests } = await import("../dist/testflight.js");
+      const { attributes } = (await client.get(`/v1/apps/${app}`)).data;
+      const { takenOut } = await executeTestFlightRequests({ client, requests: [notesFor(id, attributes.primaryLocale, words)] });
+      console.log(`Testers can read What to Test${takenOut ? `, without ${takenOut.join(" ")}, which Apple refused` : ""}.`);
+    } catch (error) { console.log(`::warning::Build ${build}'s What to Test wasn't taken, so testers may read the build before's: ${error.message.replace(/\s+/g, " ")}`); }
     await giveToTesters(client, { bundleId: process.env.BUNDLE_ID, platform: "IOS", builds: [build] });
     const groups = (await client.get("/v1/betaGroups", { "filter[app]": app, limit: "200" })).data.filter(({ attributes }) => attributes.isInternalGroup);
     if (!groups.length) console.log(`::warning::The app has no internal TestFlight group, so nobody can install build ${build}. Make one in App Store Connect.`);

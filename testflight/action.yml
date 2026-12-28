@@ -1,0 +1,10 @@
+name: What's new, for testers
+description: Checks that a pull request that changes the app adds a note for its TestFlight testers. docs/manual.md, "Tell testers what's new", says how to write one.
+inputs:
+  app: { description: "The folders and files with what people see, as git paths with spaces between", required: true }
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env: { APP: "${{ inputs.app }}" }
+      run: node "$GITHUB_ACTION_PATH/notes.mjs" check
