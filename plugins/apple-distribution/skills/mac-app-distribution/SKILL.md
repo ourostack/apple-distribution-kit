@@ -25,7 +25,7 @@ Treat each channel as a separate contract:
 
 - **Developer ID direct download:** signed and notarized `.app`, usually shipped as a DMG for humans and a zip/archive for auto-updaters.
 - **In-app updater:** stable machine-readable manifest/feed with HTTPS asset URLs, SHA-256, byte count, version/build, bundle identifier, signature/notarization state, and compatibility metadata.
-- **Hosted download page:** human-facing page with the app name, one primary download action, version, release date, requirements, checksum link, install instructions, privacy/support links, and a fallback to release assets.
+- **Hosted download page:** human-facing page with the app name, one primary download action, install instructions, privacy/support links, a link to the newest release, and the release's own facts (version, date, minimum macOS, checksum), which are never typed into it: see [Hosted Download Page](#hosted-download-page).
 - **Mac App Store:** sandboxed store artifact, App Store Connect app record, privacy/export/compliance answers, screenshots, app review notes, and store-owned update behavior.
 - **TestFlight:** beta lane for App Store-signed builds when the app benefits from external beta feedback before review.
 
@@ -50,6 +50,8 @@ The manifest should preserve existing updater-compatible fields while adding ric
   "gitSha": "abc123",
   "signingMode": "developer-id",
   "notarized": true,
+  "minimumSystemVersion": "14.0",
+  "publishedAt": "2026-01-31T16:00:00Z",
   "archive": "Example-1.2.3.zip",
   "sha256": "zip-sha",
   "bytes": 123,
@@ -83,7 +85,7 @@ If an older app already consumes top-level `archive`/`sha256`/`bytes`, keep thos
 7. Publish release assets atomically enough that users cannot fetch a manifest whose referenced artifacts are missing.
 8. Verify from the public URL, not only the local repo copy.
 9. Install into a temporary directory from the public path and verify bundle id, version, signature, and launch/update behavior.
-10. Keep the hosted download page and one-line installer pointed at the same version.
+10. Check that the hosted download page and one-line installer give the new version, with nobody having edited them.
 
 ## Hosted Download Page
 
@@ -92,11 +94,23 @@ Prefer a small static site or static app route over a repo README as the primary
 - The product name as the first-viewport signal.
 - One obvious primary macOS download button.
 - Plain install copy: open DMG, drag app to Applications, launch.
-- Current version, release date, macOS minimum, architecture/support notes, and checksum link.
-- Privacy, support, release notes, and source/release fallback links.
+- Whether it runs on Apple silicon, Intel or both, and the release's own facts, its minimum macOS among them, filled in as below.
+- Privacy, support, release notes and source links, and a link to the newest release.
 - A machine-readable JSON endpoint for agents/installers when useful.
 
-If the binary is still hosted on GitHub Releases, say so or make the site redirect cleanly. For full self-hosting, mirror release assets to R2/S3/object storage and keep digest verification in the manifest.
+### Never type what a release changes
+
+Version, release date, minimum macOS, checksum, file size and any link with a version in it are wrong from the next release on if they're typed into the page. Get them there one of these ways, the first that fits:
+
+1. **The release step writes them.** The step that publishes the release fills the page from its manifest and deploys it. Keep placeholders in the page's source, and add the step to the release workflow in the same change: a script someone has to remember to run is typing with an extra step.
+2. **The page reads them when it's opened**, from a manifest on its own site that the release step replaces, or from `https://api.github.com/repos/<owner>/<repo>/releases/latest`. A page can't read a GitHub release's files directly, because GitHub doesn't let other sites' scripts fetch them. GitHub's answer has the version, the date and each file's size and SHA-256 (`digest`), but no minimum macOS: take that from a manifest on the page's own site, or leave it out. Until the read finishes, or if it fails, show no version and keep the download link working.
+3. **Leave them out**, and link to the newest release: `https://github.com/<owner>/<repo>/releases/latest`.
+
+The download button follows the same rule. Point it at the newest release's page, or publish a copy of the DMG under a name with no version in it, so `https://github.com/<owner>/<repo>/releases/latest/download/<App>.dmg` always gives the newest.
+
+Prove it on your own machine before you ship the page, publishing and deploying nothing. Give it a made-up newer release (a changed copy of the manifest, or a changed copy of GitHub's answer) and see that the page shows it with no edit. Then search the page's source for a version, a date, a macOS number and a checksum: there should be none.
+
+If GitHub Releases hosts the binary, just link to it. For full self-hosting, mirror release assets to R2/S3/object storage and keep digest verification in the manifest.
 
 ## App Store Checklist
 
