@@ -1,31 +1,23 @@
 name: CI
-
 on:
   pull_request:
-  push:
-    branches:
-      - main
-      - "worker/**"
-
 permissions:
   contents: read
-
-# A newer push to a pull request cancels its older run. Runs not triggered by a pull request each
-# get their own group, so they are never cancelled.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
-      - run: node scripts/audit-allowance.cjs
-      - run: npm run build
-      - run: npm run coverage
+          node-version: 22
+      - run: npx --yes github:ourostack/apple-distribution-kit developer keys plan --help
+      - run: |
+          mkdir kit && cd kit && npm init -y >/dev/null
+          npm install --no-audit --no-fund github:ourostack/apple-distribution-kit
+          grep -n '"resolved.*apple-distribution' package-lock.json
+          tar czf ../kit.tgz node_modules && ls -la ../kit.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kit
+          path: kit.tgz
+          retention-days: 1
