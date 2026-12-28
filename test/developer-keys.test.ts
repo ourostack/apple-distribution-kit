@@ -351,6 +351,87 @@ describe("guarded SIWA lifecycle", () => {
     expect(effects(s)).toHaveLength(1);
   });
 
+  it.each(["bundleIds", "checkPermissions", "/list"])("retries the timed-out %s read while planning", async target => {
+    const s = setup();
+    let controller: AbortController;
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      controller = new AbortController();
+      return controller.signal;
+    });
+    let attempts = 0;
+    const fetch: typeof globalThis.fetch = async (url, init) => {
+      if (String(url).includes(target) && ++attempts === 1) {
+        controller.abort();
+        throw new Error(secret);
+      }
+      return s.common.fetch(url, init);
+    };
+    try {
+      const plan = await kit.planDeveloperKey({ ...s.common, fetch, action: "create", keyName: s.key.keyName,
+        primaryAppId, primaryAppIdentifier });
+      expect(plan.action).toBe("create");
+      expect(attempts).toBe(2);
+      expect(effects(s)).toHaveLength(0);
+    } finally { timeout.mockRestore(); }
+  });
+
+  it.each(["plan", "apply"] as const)("says rerunning %s is safe when its pre-effect reads time out", async command => {
+    const s = setup();
+    if (command === "apply") await s.plan();
+    let controller: AbortController;
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      controller = new AbortController();
+      return controller.signal;
+    });
+    let calls = 0;
+    let output = "";
+    const cli = kit.createCli({ stdout: v => { output += v; }, stderr: v => { output += v; } },
+      { developer: { fetch: async () => { calls++; controller.abort(); throw new Error(secret); } } });
+    const scope = ["--team-id", teamId, "--environment", "test", "--session-file", s.common.sessionFile,
+      "--plan-file", s.common.planFile, "--json"];
+    try {
+      expect(await cli(["developer", "keys", command, ...scope, ...(command === "plan" ?
+        ["--action", "create", "--key-name", s.key.keyName, "--primary-app-id", primaryAppId,
+          "--primary-app-identifier", primaryAppIdentifier] : [])])).toBe(5);
+      expect(JSON.parse(output).error).toMatchObject({ code: "timeout",
+        fix: expect.stringContaining("safe to run the same command again") });
+      expect(calls).toBe(2);
+      expect(effects(s)).toHaveLength(0);
+    } finally { timeout.mockRestore(); }
+  });
+
+  it.each(["create", "revoke", "download"] as const)("never repeats a timed-out %s and explains recovery", async action => {
+    const s = setup(action); await s.plan();
+    let controller: AbortController;
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      controller = new AbortController();
+      return controller.signal;
+    });
+    s.setEffect(async () => { controller.abort(); throw new Error(secret); });
+    let output = "";
+    const cli = kit.createCli({ stdout: v => { output += v; }, stderr: v => { output += v; } },
+      { developer: { fetch: s.common.fetch } });
+    const scope = ["--team-id", teamId, "--environment", "test", "--session-file", s.common.sessionFile,
+      "--plan-file", s.common.planFile, "--json"];
+    try {
+      expect(await cli(["developer", "keys", "apply", ...scope])).toBe(5);
+      expect(JSON.parse(output)).toMatchObject({ ok: false, result: { action, state: "uncertain", errorCode: "timeout" },
+        message: expect.stringContaining("Apple didn't answer in time"),
+        fix: expect.stringContaining(action === "download" ? "Do not repeat the one-time download" : "developer keys reconcile") });
+      const receipt = await kit.applyDeveloperKey(s.common);
+      expect(receipt).toMatchObject({ action, state: "uncertain", errorCode: "timeout" });
+      expect(effects(s)).toHaveLength(1);
+      if (action !== "download") {
+        s.setKeys(action === "create" ? [s.key] : []);
+        expect(await kit.reconcileDeveloperKey(s.common)).toMatchObject({ state: "completed" });
+      } else {
+        expect(await kit.reconcileDeveloperKey(s.common)).toEqual(receipt);
+      }
+      expect(effects(s)).toHaveLength(1);
+      expect(output).not.toContain(secret);
+    } finally { timeout.mockRestore(); }
+  });
+
   it("contends real cooperating apply calls while preserving the pre-request record", async () => {
     const s = setup(); await s.plan();
     let entered!: () => void; let release!: () => void;

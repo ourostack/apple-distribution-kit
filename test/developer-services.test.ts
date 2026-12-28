@@ -248,6 +248,26 @@ describe("existing Services ID guarded configuration", () => {
     expect(patches(s)).toHaveLength(1);
   });
 
+  it("persists a timed-out PATCH without repeating it and directs apply to reconcile", async () => {
+    const s = setup(); await s.plan();
+    let controller: AbortController;
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      controller = new AbortController();
+      return controller.signal;
+    });
+    s.setEffect(async () => { controller.abort(); throw new Error(secret); });
+    try {
+      const args = ["developer", "services", "apply", "--team-id", teamId, "--environment", "test",
+        "--session-file", s.scope.sessionFile, "--plan-file", s.scope.planFile, "--json"];
+      const answer = await cli(args, s.scope.fetch);
+      expect(answer.code).toBe(5);
+      expect(JSON.parse(answer.output)).toMatchObject({ ok: false, result: { state: "uncertain", errorCode: "timeout" },
+        message: expect.stringContaining("Apple didn't answer in time"), fix: expect.stringContaining("developer services reconcile") });
+      expect(await kit.applyDeveloperService(s.scope)).toMatchObject({ state: "uncertain", errorCode: "timeout" });
+      expect(patches(s)).toHaveLength(1);
+    } finally { timeout.mockRestore(); }
+  });
+
   it("cooperative concurrent callers cannot issue a second effect", async () => {
     const s = setup();
     await s.plan();
