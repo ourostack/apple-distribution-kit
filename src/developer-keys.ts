@@ -350,7 +350,7 @@ function operationFile(dir: string, id: string): string { return join(dir, `${id
 const safeErrorCodes = new Set<DeveloperError["code"]>([
   "invalid_arguments", "invalid_session", "unsafe_session_store", "session_exists", "session_store_busy",
   "unsupported_platform", "agreement_required", "team_mismatch", "session_expired", "sign_in_required",
-  "permission_denied", "redirect_rejected", "network_error", "http_error", "apple_error", "invalid_response",
+  "permission_denied", "redirect_rejected", "network_error", "timeout", "http_error", "apple_error", "invalid_response",
   "pagination_non_progress", "pagination_limit", "invalid_plan", "stale_plan", "resource_mismatch",
   "resource_exists", "scope_mismatch", "operation_pending", "invalid_operation", "unsafe_output", "key_limit"
 ]);

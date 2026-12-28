@@ -421,7 +421,7 @@ it("aborts and safely cancels a stalled response after headers arrive", async ()
     pull() { return new Promise<void>(resolve => setImmediate(() => { controller.abort(); resolve(); })); },
     cancel() { return Promise.reject(Error(secret)); }
   }), { headers: { "content-type": "application/json" } }) });
-  await expect(t.request("account/auth/key/list", {})).rejects.toMatchObject({ code: "network_error" });
+  await expect(t.request("account/auth/key/list", {})).rejects.toMatchObject({ code: "timeout" });
 });
 it("handles cancellation failure on an already-expired response", async () => {
   const s = fixture();
@@ -430,7 +430,7 @@ it("handles cancellation failure on an already-expired response", async () => {
   const t = createDeveloperTransport({ teamId, session: s.session, fetch: async () => new Response(new ReadableStream({
     cancel() { return Promise.reject(Error(secret)); }
   }), { headers: { "content-type": "application/json" } }) });
-  await expect(t.request("account/auth/key/list", {})).rejects.toMatchObject({ code: "network_error" });
+  await expect(t.request("account/auth/key/list", {})).rejects.toMatchObject({ code: "timeout" });
 });
 it("rejects malformed binary JSON rather than returning a success-shaped download", async () => {
   const s = fixture("download"); await s.plan();

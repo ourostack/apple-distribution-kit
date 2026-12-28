@@ -43,8 +43,7 @@ export function createDeveloperTransport(options: {
   if (!(options.session instanceof DeveloperSession)) throw new DeveloperError("invalid_session");
   if (options.session.teamId !== options.teamId) throw new DeveloperError("team_mismatch");
   const fetcher = options.fetch ?? globalThis.fetch;
-  return {
-    async request(path, input) {
+  async function requestOnce(path: DeveloperTransportPath, input: Parameters<DeveloperTransport["request"]>[1]) {
       const url = developerTransportUrl(path);
       const cookie = options.session[developerTransportAccess](path);
       const service = path.startsWith("service:") || path.startsWith("service-update:");
@@ -71,7 +70,7 @@ export function createDeveloperTransport(options: {
           ...(input.method === "GET" ? {} : { body: input.json === undefined ?
             new URLSearchParams({ teamId: options.teamId, ...input.fields }) : JSON.stringify(input.json) })
         });
-      } catch { throw new DeveloperError("network_error"); }
+      } catch { throw new DeveloperError(signal.aborted ? "timeout" : "network_error"); }
       if (response.redirected || (response.url && response.url !== url)) throw new DeveloperError("redirect_rejected");
       if (response.status >= 300 && response.status < 400) {
         throw new DeveloperError(loginRedirect(response.headers.get("location")) ? "sign_in_required" : "redirect_rejected");
@@ -91,14 +90,14 @@ export function createDeveloperTransport(options: {
       try {
         if (signal.aborted) {
           void reader.cancel().catch(() => {});
-          throw new DeveloperError("network_error");
+          throw new DeveloperError("timeout");
         }
         const chunks: Uint8Array[] = [];
         let size = 0;
         // Also bound injected transports whose streams do not honor the request's signal.
         const abort = new Promise<never>((_, reject) => {
           abortListener = () => {
-            reject(new DeveloperError("network_error"));
+            reject(new DeveloperError("timeout"));
             void reader.cancel().catch(() => {});
           };
           signal.addEventListener("abort", abortListener, { once: true });
@@ -113,6 +112,7 @@ export function createDeveloperTransport(options: {
         buffer = Buffer.concat(chunks, size);
       } catch (error) {
         if (error instanceof DeveloperError) throw error;
+        if (signal.aborted) throw new DeveloperError("timeout");
         throw new DeveloperError("invalid_response");
       } finally {
         if (abortListener) signal.removeEventListener("abort", abortListener);
@@ -144,6 +144,16 @@ export function createDeveloperTransport(options: {
           options.session[developerTransportAccess](path, response.headers.getSetCookie());
         }
       };
+  }
+  return {
+    async request(path, input) {
+      const read = !input.binary && (path === "account/auth/key/list" || path === "account/auth/key/get" ||
+        path === "permissions" || path.startsWith("bundle:") || path.startsWith("service:"));
+      try { return await requestOnce(path, input); }
+      catch (error) {
+        if (!read || !(error instanceof DeveloperError) || error.code !== "timeout") throw error;
+        return requestOnce(path, input);
+      }
     }
   };
 }
