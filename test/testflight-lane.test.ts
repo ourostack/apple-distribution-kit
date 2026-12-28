@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,5 +122,89 @@ describe("the TestFlight workflow sends each green change of the app once", { ti
     } as unknown as AppStoreConnectClient;
     await executeTestFlightRequests({ client, requests: [notesFor("b", "en-US", "Fold the phone.\n")] });
     expect(sent).toEqual([{ method: "PATCH", path: "/v1/betaBuildLocalizations/old", body: { data: { type: "betaBuildLocalizations", id: "old", attributes: { whatsNew: "Fold the phone." } } } }]);
+  });
+});
+
+/** A made-up app's repository. pull() lands a pull request as one commit for each set of files; null deletes a file. */
+async function appRepository() {
+  const dir = await mkdtemp(join(tmpdir(), "adk-notes-"));
+  const env: NodeJS.ProcessEnv = { ...process.env, GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: "schedule", GITHUB_OUTPUT: join(dir, ".git/out"), GITHUB_STEP_SUMMARY: join(dir, ".git/summary"), APP: "App", CHECKS: "ci.yml", PATH: `${dir}/.git/bin:${process.env.PATH}`,
+    GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@example.com", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@example.com" };
+  let day = 0;
+  const run = (command: string, ...args: string[]) => new Promise<string>((done, fail) => execFile(command, args, { cwd: dir, env: { ...env, GIT_COMMITTER_DATE: `2026-12-${String(day + 1).padStart(2, "0")}T12:00:00Z` } }, (error, stdout, stderr) => (error ? fail(new Error(stderr + stdout)) : done(stdout.trim()))));
+  await run("git", "init", "-qb", "main");
+  await mkdir(join(dir, ".git/bin"));
+  const pull = async (...commits: Record<string, string | null>[]) => {
+    for (const files of commits) {
+      day += 1;
+      for (const [file, text] of Object.entries(files)) {
+        await mkdir(join(dir, file, ".."), { recursive: true });
+        await (text === null ? rm(join(dir, file)) : writeFile(join(dir, file), text));
+      }
+      await run("git", "add", "-A");
+      await run("git", "commit", "-qm", "change");
+    }
+  };
+  /** Sends main's newest commit as the workflow does, and gives what testers would read. */
+  const build = async (number: number) => {
+    const shas = (await run("git", "rev-list", "HEAD")).split("\n");
+    await writeFile(join(dir, ".git/runs"), JSON.stringify({ workflow_runs: shas.map((head_sha) => ({ head_sha })) }));
+    await writeFile(join(dir, ".git/marked"), JSON.stringify({ data: { repository: { object: { history: { nodes: [] } } } } }));
+    await writeFile(join(dir, ".git/bin/gh"), `#!/bin/sh\ncase "$*" in *graphql*) cat .git/marked ;; *actions/workflows*) cat .git/runs ;; *) echo "[]" ;; esac\n`);
+    await chmod(join(dir, ".git/bin/gh"), 0o755);
+    await writeFile(join(dir, ".git/out"), "");
+    const said = await run("node", lane, "pick");
+    await run("git", "tag", `testflight/${number}`);
+    const [, , text] = (await readFile(join(dir, ".git/out"), "utf8")).match(/what-to-test<<(.+)\n([\s\S]*)\n\1\n/) ?? [];
+    return { text, said };
+  };
+  const check = () => run("node", fileURLToPath(new URL("../testflight/notes.mjs", import.meta.url)), "check").then((said) => ({ ok: true, said }), (error: Error) => ({ ok: false, said: error.message }));
+  return { pull, build, check };
+}
+
+describe("What to Test says what's new in each build", { timeout: 60_000 }, () => {
+  it("lists every pull request since the last build, however many commits it landed as", async () => {
+    const app = await appRepository();
+    await app.pull({ "App/a": "1", "whats-new/first.md": "The app is here. Open it.\n", "whats-new/README.md": "How to write one.", "distribution/what-to-test.txt": "Try the remote.\n" });
+    expect((await app.build(1)).text).toBe("New in this build:\n• The app is here. Open it.\n\nTry the remote.");
+
+    await app.pull({ "App/b": "1", "whats-new/big.md": "Play is bigger. It's below the pad." }, { "App/b": "2" }, { "App/b": "3" });
+    await app.pull({ "App/c": "1", "whats-new/sound.md": "Taps click. Turn it off in Settings." });
+    const second = await app.build(2);
+    expect(second.text).toBe("New in this build:\n• Taps click. Turn it off in Settings.\n• Play is bigger. It's below the pad.\n\nAlso new lately:\n• The app is here. Open it.\n\nTry the remote.");
+
+    // A renamed note and one nobody could notice are not news.
+    await app.pull({ "App/d": "1", "whats-new/inside.md": "Nothing to see.\n", "whats-new/big.md": null, "whats-new/bigger.md": "Play is bigger. It's below the pad." });
+    expect((await app.build(3)).text).toMatch(/^Nothing new to try in this build\.\n\nAlso new lately:\n/);
+  });
+
+  it("claims nothing for an app that keeps no notes, and warns", async () => {
+    const app = await appRepository();
+    await app.pull({ "App/a": "1", "distribution/what-to-test.txt": "Try the remote.\n" });
+    expect(await app.build(1)).toMatchObject({ text: "Try the remote.", said: expect.stringContaining("no whats-new/ folder") });
+  });
+
+  it("keeps the new notes when Apple's 4,000 characters run out", async () => {
+    const { compose } = (await import(fileURLToPath(new URL("../testflight/notes.mjs", import.meta.url)))) as { compose: (input: { fresh: string[]; lately: string[]; always: string }) => string };
+    const text = compose({ fresh: ["new"], lately: ["old".repeat(100)], always: "a".repeat(3900) });
+    expect(text).toHaveLength("New in this build:\n• new\n\n".length + 3900);
+  });
+
+  it("asks a pull request that changes the app for a note testers can read", async () => {
+    const app = await appRepository();
+    await app.pull({ "App/a": "1" });
+    await app.pull({ "App/a": "2" });
+    expect(await app.check()).toMatchObject({ ok: false, said: expect.stringContaining("tells testers nothing") });
+    await app.pull({ "App/a": "3", "whats-new/a.md": "Play is bigger. It's below the pad.\n" });
+    expect((await app.check()).ok).toBe(true);
+    // Editing an old note tells testers nothing new.
+    await app.pull({ "App/a": "4", "whats-new/a.md": "Play is much bigger." });
+    expect((await app.check()).ok).toBe(false);
+    await app.pull({ "App/a": "5", "whats-new/b.md": "Nothing to see." });
+    expect((await app.check()).ok).toBe(true);
+    await app.pull({ "App/a": "6", "whats-new/c.md": "**Bold**, see https://example.com" });
+    expect(await app.check()).toMatchObject({ ok: false, said: expect.stringContaining("Markdown") });
+    await app.pull({ "project.yml": "1", "App/README.md": "words" });
+    expect((await app.check()).ok).toBe(true);
   });
 });

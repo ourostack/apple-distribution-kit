@@ -256,7 +256,7 @@ jobs:
 
 - **Which commit goes out:** main's newest that passed every workflow in `checks`, when something in `app` changed since the last build. The Ouro Feel tests then run on that exact commit, on a folded iPhone Duo, before it is built.
 - **Signing** needs no certificate or profile of yours: Apple signs with the team's cloud-managed certificate. The app's entitlements go along, and so do its extensions' own. The run fails if signing made a certificate.
-- **Testers** get no notification for each build. TestFlight shows them the newest. What they read under What to Test is `distribution/what-to-test.txt`, sent with every build in the app's main language. Say what to try, and leave the build number out, because it goes with the next ones too.
+- **Testers** get no notification for each build. TestFlight shows them the newest, and What to Test says what's new in it: see "Tell testers what's new", below.
 - **A failure** is tried once more within the hour, and then waits for the next change to the app. Running the workflow by hand tries it again.
 - **What each run came to** is on the commit it tried, as the status "TestFlight": the build testers have, what failed, or that no Mac came and nothing was tested. A run with nothing to send has a notice, "Nothing to do", that says why.
 - **To hold builds on purpose**, put the reason in `distribution/testflight-held.txt`. Delete the file to go on.
@@ -264,6 +264,35 @@ jobs:
 - **What's out:** a commit whose build testers have carries the tag `testflight/<build>` and the status "Build <build> is on TestFlight". The next section sends those builds to the App Store.
 
 A Mac app, or an app in a workspace, isn't covered yet: write its workflow with the commands in "TestFlight Lane".
+
+### Tell testers what's new
+
+Each pull request that changes something a person can see adds one file to `whats-new/`, named after the change, such as `whats-new/bigger-play-button.md`. It holds one line: what's new, then where to find it.
+
+```
+Play/Pause is bigger, so it's easier to hit without looking. It's under the trackpad.
+```
+
+The workflow writes What to Test from these files, in the app's main language, so nobody writes one for a build. Notes added since the last build testers got come first, under "New in this build:". Up to three older ones from the last two weeks follow under "Also new lately:", for a tester who missed a build. When no note was added, it says "Nothing new to try in this build."
+
+- Write for somebody who only uses the app, in the words on the screen, in 200 characters or fewer. TestFlight shows Markdown and links as typed, so leave them out.
+- If nobody could notice the change, the line is `Nothing to see.` Testers never see that one.
+- Add a new file each time. Editing an old one doesn't make it new again.
+- `distribution/what-to-test.txt` can hold what is worth trying in every build. It goes below the notes, so don't say what changed there.
+- Without a `whats-new/` folder, testers get only `distribution/what-to-test.txt`, the same for every build, and the run warns you.
+
+A forgotten note would tell testers that nothing changed, so have the app's checks ask for it on each pull request. Name what people see under `app`, and leave out files such as `project.yml`:
+
+```yaml
+  whats-new:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 2 }
+      - uses: ourostack/apple-distribution-kit/testflight@main
+        with: { app: Example ExampleWidget }
+```
 
 ## Every green build reaches the App Store
 

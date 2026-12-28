@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { contents: read, actions: read, statuses: write }
-    outputs: { sha: "${{ steps.pick.outputs.sha }}" }
+    outputs: { sha: "${{ steps.pick.outputs.sha }}", what-to-test: "${{ steps.pick.outputs.what-to-test }}" }
     steps:
       - uses: actions/checkout@v5
         with: { ref: "${{ github.event.repository.default_branch }}", fetch-depth: 0 }
@@ -109,6 +109,7 @@ jobs:
         run: .adk/testflight/ship.sh
       - name: Give it to testers, and read that back from Apple
         if: inputs.send
+        env: { WHAT_TO_TEST: "${{ needs.pick.outputs.what-to-test }}" }
         run: node .adk/testflight/lane.mjs out "${{ steps.ship.outputs.build }}"
       # Apple mails the account holder whenever a certificate is revoked, so a release must make none.
       - name: Signing made no certificate

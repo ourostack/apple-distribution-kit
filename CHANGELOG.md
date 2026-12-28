@@ -9,6 +9,7 @@
 
 ## Unreleased
 
+- The shared TestFlight workflow says what's new in each build. A pull request that changes what people see adds a one-line note to `whats-new/`, and What to Test lists the ones added since the last build testers got. `ourostack/apple-distribution-kit/testflight` checks that a pull request has its note. Before, every build carried the same `distribution/what-to-test.txt`, so testers couldn't tell what had changed. See the manual, "Tell testers what's new".
 - `--flag=value` works on every command. Before, `--dry-run=true` was accepted and then ignored, so `signing revoke-api-certificates --dry-run=true` revoked certificates.
 - `signing enable-capability` turns on a capability for an app, such as push notifications, and `testflight add-tester` adds a person to one of an app's TestFlight groups. With `--dry-run`, each reads Apple, says what would change and changes nothing. Before, the kit could only read these, so apps wrote their own scripts. See the manual, "Turn on a capability for an app" and "Add a tester".
 - Every package in the kit's lockfile now installs from npm's public registry with a SHA-512 checksum, and a test keeps it so. Before, 15 came from another feed, so building the kit failed wherever that feed didn't answer.
