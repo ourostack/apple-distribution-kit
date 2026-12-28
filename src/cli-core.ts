@@ -34,6 +34,7 @@ import { AccessError, addTesterFromConfig, enableCapabilityFromConfig } from "./
 import type { Capability } from "./capabilities.js";
 import { missingFeelRun } from "./feel-run.js";
 import { missingPermissions } from "./signed-app.js";
+import { type UpdateError, updateKit } from "./update.js";
 
 export interface CliIo {
   stdout: (chunk: string) => void;
@@ -53,6 +54,7 @@ export interface CliDependencies {
   addTester?: typeof addTesterFromConfig;
   executeXcodeCommand?: (argv: string[]) => Promise<RawCommandResult>;
   publishTestFlightRequests?: typeof publishTestFlightRequests;
+  updateKit?: typeof updateKit;
   signing?: Partial<SigningCliDependencies>;
   developer?: DeveloperCliDependencies;
 }
@@ -154,6 +156,9 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
     const subcommand = args[1];
     if (command === "manifest" && subcommand === "validate") {
       return validateManifestCommand(io, json, args);
+    }
+    if (command === "update") {
+      return updateCommand(io, json, dependencies.updateKit ?? updateKit);
     }
     if (command === "plan") {
       return planCommand(io, json, args);
@@ -267,6 +272,17 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
       message: `Unknown command: ${command}`
     });
   };
+}
+
+function updateCommand(io: CliIo, json: boolean, update: typeof updateKit): number {
+  try {
+    const result = update(fileURLToPath(new URL("..", import.meta.url)));
+    io.stdout(json ? `${JSON.stringify({ ok: true, result }, null, 2)}\n` : `${result.summary}\n`);
+    return 0;
+  } catch (error) {
+    const { code = "update_failed", exit = EXIT.error, message } = error as Partial<UpdateError> & Error;
+    return fail(io, json, exit, { code, message });
+  }
 }
 
 async function ascSmokeCommand(
