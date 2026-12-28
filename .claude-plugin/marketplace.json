@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/claude-plugin-marketplace",
+  "name": "apple-distribution-kit",
+  "owner": {
+    "name": "ourostack",
+    "url": "https://github.com/ourostack/apple-distribution-kit"
+  },
+  "plugins": [
+    {
+      "name": "apple-distribution",
+      "source": "./plugins/apple-distribution",
+      "description": "Agent skills for building, signing, notarizing and shipping native Apple apps with the Apple distribution kit."
+    }
+  ]
+}

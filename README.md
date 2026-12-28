@@ -28,7 +28,14 @@ apple-distribution-kit review screenshots --root distribution/app-store/screensh
 
 ## Agent plugin
 
-[`plugins/apple-distribution`](plugins/apple-distribution) ships the kit's agent skills as a plugin: `build-native-apple-app`, `mac-app-distribution` and `sign-apple-apps`. They teach an agent to plan, build, sign, notarize and ship an Apple app with this kit. Install it with Agency (`agency plugin install github:ourostack/apple-distribution-kit:plugins/apple-distribution@main --cache-policy auto --cache-ttl 0`) or point any plugin-aware host at that folder. The skills moved here from `ourostack/ouroboros-skills`.
+[`plugins/apple-distribution`](plugins/apple-distribution) ships the kit's agent skills as a plugin: `build-native-apple-app`, `mac-app-distribution` and `sign-apple-apps`. They teach an agent to plan, build, sign, notarize and ship an Apple app with this kit. Install it on each computer where agents do Apple work, or they won't know what the kit can do. For Copilot CLI:
+
+```sh
+copilot plugin marketplace add ourostack/apple-distribution-kit
+copilot plugin install apple-distribution@apple-distribution-kit
+```
+
+For Claude Code, run the same two commands with `claude` in place of `copilot`. Any other host that reads plugins can use that folder. The skills moved here from `ourostack/ouroboros-skills`.
 
 ## A minimal manifest
 

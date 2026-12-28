@@ -252,7 +252,7 @@ const declared = [
     name: "developer session import",
     summary: "Import a developer portal session from a private input into a private session file.",
     effect: "private",
-    flags: { "team-id": teamId, "session-file": sessionFile, input: flag("string", "A private input file, or - for stdin.") },
+    flags: { "team-id": teamId, "session-file": sessionFile, input: flag("string", "A private file with a signed-in browser's cookies, as Playwright's context.cookies() lists them, or - for stdin.") },
   }),
   defineCommand({
     name: "developer status",

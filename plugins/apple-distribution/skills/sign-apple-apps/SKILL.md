@@ -65,11 +65,17 @@ apple-distribution-kit developer keys list --team-id "$APPLE_TEAM_ID" --session-
 apple-distribution-kit developer keys get --team-id "$APPLE_TEAM_ID" --session-file "$APPLE_DEVELOPER_SESSION" --key-id "$APPLE_AUTH_KEY_ID" --json
 ```
 
-Enrollment is a separate, one-time authorized handoff:
-`apple-distribution-kit developer session import --team-id "$APPLE_TEAM_ID" --session-file "$APPLE_DEVELOPER_SESSION" --input "$APPLE_DEVELOPER_ENROLLMENT" --json`.
-Use an admitted, explicitly owned authenticated context, reusing the existing
-browser-context broker where available. Transfer only eligible secure Developer
-cookies to the approved private input; do not scan/decrypt unrelated profiles.
+With no session, or one that has ended, enroll one. If your team has given its agents a browser for the Apple account,
+use that: look in the team's own notes for how it signs in, and for a command that does all of this. Ask a person to
+sign in only when there is no such browser, or Apple wants something only they have. Sign in with it, write its cookies
+to a private file, exactly as Playwright's `context.cookies()` lists them, and import that file into a new session file:
+
+```bash
+apple-distribution-kit developer session import --team-id "$APPLE_TEAM_ID" --session-file "$APPLE_DEVELOPER_SESSION" --input "$APPLE_BROWSER_COOKIES" --json
+```
+
+The kit keeps only the cookies Apple's Developer pages use. Delete the cookie file afterwards. Use only a browser you
+were given; do not scan or decrypt other profiles. A session lasts some hours, then needs the same again.
 Never place cookies in argv, screenshots, logs or Git. The current kit store is
 plaintext owner-only macOS/Linux storage, not encrypted Keychain storage; its
 parent must be private. Windows is refused without a platform-store adapter.
@@ -77,9 +83,8 @@ parent must be private. Windows is refused without a platform-store adapter.
 `status` proves a scoped key-list request, not program membership or readiness of
 every Apple service. HTTP 200 alone is not success: inspect the structured outcome
 and Apple `resultCode`. Numeric 2100 is an agreement-required manual gate, never
-an invitation to accept terms automatically. Expired authentication requires
-fresh authorized enrollment; preserve valid existing sessions and report the
-specific gate instead of repeatedly starting browser flows.
+an invitation to accept terms automatically. Reuse a session that still works
+instead of signing in again.
 
 For CI with an imported long-lived distribution certificate, use the kit's
 `signing import` state followed by `signing profiles` with the correct team, bundle

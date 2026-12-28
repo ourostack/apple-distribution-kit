@@ -349,6 +349,25 @@ describe("private Developer enrollment and refresh", () => {
     }
   );
 
+  it("enrolls a browser's whole cookie list, keeping only what Apple's keys pages use", async () => {
+    const good = enrollment().cookies[0]!;
+    const input = path("browser-cookies.json");
+    const sessionFile = path("browser-session.json");
+    writeFileSync(input, JSON.stringify([
+      good, { ...good, name: "elsewhere", domain: ".example.com" }, { ...good, name: "store", path: "/store" },
+      { ...good, name: "ended", expires: 1 }, { ...good, name: "quoted", value: '"x"' }, null
+    ]), { mode: 0o600 });
+    const cli = kit.createCli({ stdout: () => {}, stderr: () => {} });
+    expect(await cli(["developer", "session", "import", "--team-id", teamId, "--session-file", sessionFile, "--input", input, "--json"])).toBe(0);
+    expect(kit.loadDeveloperSession({ teamId, sessionFile }).cookieHeader("account/auth/key/list")).toBe(`session=${secret}`);
+  });
+  it("says to sign in first when none of a browser's cookies are for Apple's keys pages", () => {
+    const sessionFile = path("signed-out-browser.json");
+    expect(() => kit.importDeveloperSession({ teamId, input: [{ ...enrollment().cookies[0]!, domain: ".example.com" }], sessionFile }))
+      .toThrowError(expect.objectContaining({ code: "invalid_session", message: expect.stringContaining("Sign in with that browser first") }));
+    expect(existsSync(sessionFile)).toBe(false);
+  });
+
   it("does not serialize a session's cookies through JSON", () => {
     expect(JSON.stringify(session())).not.toContain(secret);
   });
@@ -360,7 +379,8 @@ describe("private Developer enrollment and refresh", () => {
     { cookies: [{ ...enrollment().cookies[0]!, secure: false }] },
     { cookies: [{ ...enrollment().cookies[0]!, expires: 1 }] },
     { cookies: [{ ...enrollment().cookies[0]!, name: "bad\r\nname" }] },
-    { cookies: [] }
+    { cookies: [] },
+    { cookies: Array.from({ length: 201 }, (_, i) => ({ ...enrollment().cookies[0]!, name: `c${i}` })) }
   ])("rejects ineligible enrollment %# before writing", overrides => {
     const file = path(`invalid-${resources.length}.json`);
     expect(() => kit.importDeveloperSession({ teamId, input: enrollment(overrides), sessionFile: file })).toThrow();
