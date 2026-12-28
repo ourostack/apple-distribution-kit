@@ -145,6 +145,27 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     expect(byHand.asked).toMatch(/issue edit 7 .*resubmitted[\s\S]*issue close 7/);
   });
 
+  it("tells an agent once about a review that takes much longer than normal, without holding releases", async () => {
+    const longReview = { version: "1.3.2", submitted: "2026-12-24T05:43:41Z", waited: "3 days", normal: "Apple says so.", waiting: "1.3.5 (184)" };
+    const left = { state: "under-review", version: "1.3.2", summary: "1.3.2 is IN_REVIEW, so it was left alone." };
+    const late = { result: { ...left, longReview } };
+    const told = (state: string, submitted = longReview.submitted) => ({ number: 12, state, title: "", labels: [], body: `<!-- long-review IOS 1.3.2 ${submitted} -->\nWords` });
+    const { asked } = await runAction({ answers: [late] });
+    expect(asked).toMatch(/issue create -R example\/app --label long-review --title .*IOS 1\.3\.2 --body <!-- long-review IOS 1\.3\.2 2026-12-24T05:43:41Z -->\n.*3 days before.*Apple says so\.\n\nBuild 1\.3\.5 \(184\) waits behind it/);
+    expect(asked).not.toMatch(/label (create )?app-review -R|--label app-review --title/);
+    for (const state of ["OPEN", "CLOSED"]) expect((await runAction({ answers: [late], issues: [told(state)] })).asked).not.toMatch(/issue (create|close)/);
+    // A fresh review tells nobody, and ends the issue about the last one.
+    const fresh = (await runAction({ answers: [{ result: left }], issues: [told("OPEN")] })).asked;
+    expect(fresh).toContain("issue close 12 ");
+    expect(fresh).not.toContain("issue create");
+    expect((await runAction({ answers: [late], issues: [told("OPEN", "2026-12-20T00:00:00Z")] })).asked).toMatch(/issue close 12 [\s\S]*issue create/);
+    // Not knowing is no reason to say it is over.
+    const unknown = await runAction({ answers: [{ result: { ...left, reviewNotChecked: "Apple is down" } }], issues: [told("OPEN")] });
+    expect(unknown.asked).not.toMatch(/issue (create|close)/);
+    expect(unknown.output).toContain("::warning::");
+    expect((await runAction({ answers: [{ error: { message: "Apple is down" } }], issues: [told("OPEN")] })).asked).not.toContain("issue close");
+  });
+
   it("files one issue for a release that can't be sent, and closes it when it works again", async () => {
     const stuck = { number: 9, state: "OPEN", title: "App Store release is stuck (IOS)", body: "", labels: [] };
     const failed = { error: { message: "A screenshot is missing" } };

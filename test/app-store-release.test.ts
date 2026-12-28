@@ -81,7 +81,9 @@ function fakeStore(store: Store) {
     }
     if (path.endsWith("/appScreenshotSets")) return store.pictures ?? { data: [] };
     if (path === "/v1/reviewSubmissions") {
-      return { data: (store.submissions ?? []).filter(({ state }) => query["filter[state]"]!.split(",").includes(state)).map(({ id, submittedDate }) => ({ id, attributes: { submittedDate } })) };
+      return { data: (store.submissions ?? []).filter(({ state }) => query["filter[state]"]?.split(",").includes(state) ?? true).map(({ id, submittedDate, items }) => ({
+        id, attributes: { submittedDate }, relationships: { appStoreVersionForReview: { data: items?.[0]?.version ? { id: items[0].version } : null } }
+      })) };
     }
     const items = /^\/v1\/reviewSubmissions\/(.+)\/items$/.exec(path)!;
     return { data: (store.submissions!.find(({ id }) => id === items[1])!.items ?? []).map(({ id, version, state }) => ({
@@ -326,6 +328,53 @@ describe("releaseToAppStore", () => {
       await expect(run(fake)).resolves.toMatchObject({ state: "under-review", version: "1.0.1" });
       expect(fake.writes).toEqual([]);
     }
+  });
+
+  describe("a version that stays with App Review", () => {
+    const sent = (version: string, submittedDate: string) => ({ id: submittedDate, state: "COMPLETE", submittedDate, items: [{ id: "I", version }] });
+    // Spoonjoy for Mac 1.3.2 as it was on 27 December 2026. Its older gaps are long because it shipped seldom.
+    const mac: Store = {
+      versions: [{ id: "V1", version: "1.3", state: "REPLACED_WITH_NEW_VERSION" }, { ...live, id: "V2", version: "1.3.1" }, { id: "V3", version: "1.3.2", state: "IN_REVIEW", build: "B1" }],
+      builds: [{ id: "B3", number: "190", version: "1.3.6", uploaded: "2026-12-27T20:00:00Z" }, { id: "B2", number: "184", version: "1.3.5", uploaded: "2026-12-27T10:00:00Z" }, { ...older, number: "160" }],
+      submissions: [sent("V1", "2026-12-05T19:04:55Z"), sent("V2", "2026-12-16T08:50:09Z"), sent("V3", "2026-12-24T02:22:08Z"), sent("V3", "2026-12-24T05:43:41Z")]
+    };
+    const at = (store: Store, now: string, extra: Partial<Parameters<typeof releaseToAppStore>[1]> = {}) => run(fakeStore(store), { now: Date.parse(now), builds: ["160", "184"], ...extra });
+
+    it("is named with how long it has been and the build behind it, and is still left alone", async () => {
+      const fake = fakeStore(mac);
+      await expect(run(fake, { now: Date.parse("2026-12-27T21:55:00Z"), builds: ["160", "184"] })).resolves.toMatchObject({
+        state: "under-review",
+        longReview: { version: "1.3.2", submitted: "2026-12-24T05:43:41Z", waited: "3 days", waiting: "1.3.5 (184)", normal: expect.stringContaining("90%") },
+        summary: expect.stringMatching(/left alone.*was sent 3 days ago.*1\.3\.5 \(184\) waits behind it/)
+      });
+      expect(fake.writes).toEqual([]);
+      // Taking it back and sending it again started the wait again, so the first time it was sent doesn't count.
+      expect(await at(mac, "2026-12-27T04:00:00Z")).not.toHaveProperty("longReview");
+      expect(await at(mac, "2026-12-24T09:00:00Z")).not.toHaveProperty("longReview");
+      expect((await at(mac, "2026-12-27T21:55:00Z", { builds: ["160"] })).longReview).not.toHaveProperty("waiting");
+      expect((await at({ ...mac, builds: [] }, "2026-12-27T21:55:00Z")).longReview).not.toHaveProperty("waiting");
+    });
+
+    it("is named sooner when the app's reviews are normally quick, but never within 2 days", async () => {
+      const quick = (first: string): Store => ({ ...mac, submissions: [sent("V1", first), sent("V2", "2026-12-23T12:00:00Z"), sent("V3", "2026-12-24T05:30:00Z")] });
+      const usual = quick("2026-12-22T17:00:00Z");
+      expect(await at(usual, "2026-12-26T14:00:00Z")).not.toHaveProperty("longReview");
+      await expect(at(usual, "2026-12-26T15:00:00Z")).resolves.toMatchObject({ longReview: { waited: "57 hours", normal: "This app's last reviews normally took 20 hours at most." } });
+      const hours = { ...mac, submissions: [sent("V2", "2026-12-24T01:00:00Z"), sent("V3", "2026-12-24T05:00:00Z")] };
+      expect(await at(hours, "2026-12-26T05:00:00Z")).not.toHaveProperty("longReview");
+      expect(await at(hours, "2026-12-26T06:00:00Z")).toHaveProperty("longReview");
+    });
+
+    it("is named when it is the app's first version, and not once Apple has approved it", async () => {
+      const first: Store = { ...mac, versions: [{ id: "V3", version: "1.0", state: "WAITING_FOR_REVIEW", build: "B1" }] };
+      await expect(at(first, "2026-12-27T21:55:00Z")).resolves.toMatchObject({ state: "not-approved-yet", longReview: { version: "1.0" } });
+      const releasing = { ...mac, versions: [live, { ...mac.versions[2]!, state: "PENDING_APPLE_RELEASE" }] };
+      expect(await at(releasing, "2026-12-27T21:55:00Z")).not.toHaveProperty("longReview");
+    });
+
+    it("stays left alone when Apple doesn't say when it was sent", async () => {
+      await expect(at({ ...mac, submissions: [] }, "2026-12-27T21:55:00Z")).resolves.toMatchObject({ state: "under-review", reviewNotChecked: expect.stringContaining("when it was sent") });
+    });
   });
 
   it("replaces a waiting build only when told to, and only with another build", async () => {

@@ -45,6 +45,22 @@ export interface AppStoreRelease {
   notGivenToTesters?: string;
   /** Only when an app's first version was rejected, since nothing compares its privacy answers: the data types the newest build declares. */
   privacyToCheck?: string[];
+  /** Only when a version has been with App Review much longer than the app's reviews normally take. */
+  longReview?: LongReview;
+  /** Why the length of the review could not be checked. Nothing else depends on it. */
+  reviewNotChecked?: string;
+}
+
+export interface LongReview {
+  version: string;
+  /** When it was sent to App Review, as Apple gives it. It tells one review of a version from the next. */
+  submitted: string;
+  /** How long it has been there, such as "3 days". */
+  waited: string;
+  /** What that was compared with, as a sentence. */
+  normal: string;
+  /** The newest build that goes out after it, such as "1.3.5 (184)". */
+  waiting?: string;
 }
 
 /** What a listing file says about a release: its notes, the version they are for, whether it rolls out in phases, and how it describes and rates the app. */
@@ -139,6 +155,8 @@ export interface ReleaseInput {
   /** Replaces the notes App Review reads. Left out, they stay: Apple copies them to each new version. */
   reviewNotes?: string;
   sleep?: (ms: number) => Promise<void>;
+  /** The time, in milliseconds since 1970. */
+  now?: number;
   /** Reads a screenshot from Apple's picture service, and the app's page on the App Store. */
   fetchPublic?: typeof fetch;
 }
@@ -159,8 +177,10 @@ async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise
   const app = await findApp(client, input.bundleId);
   const appId = app.id;
   const versions = await readVersions(client, appId, platform);
+  const withApple = versions.find(({ state }) => WITH_APP_REVIEW.includes(state));
   if (!input.first && !versions.some(({ state }) => [...APPROVED_ONCE, ...REJECTED_STATES].includes(state))) {
-    return { state: "not-approved-yet", summary: "App Review has not approved a version of this app yet, so nothing was sent. Make the first submission with --first." };
+    const release: AppStoreRelease = { state: "not-approved-yet", summary: "App Review has not approved a version of this app yet, so nothing was sent. Make the first submission with --first." };
+    return withApple ? sayIfLong(client, appId, input, withApple, versions, release) : release;
   }
 
   const approved = versions.find(({ state }) => state === "PENDING_DEVELOPER_RELEASE");
@@ -168,11 +188,10 @@ async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise
     await client.request({ method: "POST", path: "/v1/appStoreVersionReleaseRequests", body: { data: { type: "appStoreVersionReleaseRequests", relationships: { appStoreVersion: ref("appStoreVersions", approved.id) } } } });
     return { state: "under-review", version: approved.version, summary: `Apple approved ${approved.version}, and it was waiting for someone to release it, so it was released.` };
   }
-  const withApple = versions.find(({ state }) => WITH_APP_REVIEW.includes(state));
   const replacing = input.replaceWaiting && withApple?.state === WAITING;
   if (withApple && !replacing) {
     if (withApple.state === WAITING && withApple.releaseType === "MANUAL") await patch(client, "appStoreVersions", withApple.id, { releaseType: "AFTER_APPROVAL" });
-    return leftAlone(withApple);
+    return sayIfLong(client, appId, input, withApple, versions, leftAlone(withApple));
   }
 
   const open = withApple ?? versions.find(({ state }) => EDITABLE.includes(state));
@@ -209,7 +228,7 @@ async function send(client: AppStoreConnectClient, input: ReleaseInput): Promise
   }
 
   if (withApple) {
-    if ((await attachedBuild(client, withApple.id)) === build.id) return leftAlone(withApple);
+    if ((await attachedBuild(client, withApple.id)) === build.id) return sayIfLong(client, appId, input, withApple, versions, leftAlone(withApple));
     await withdraw(client, appId, platform, withApple.id, sleep);
   }
 
@@ -279,6 +298,53 @@ export async function readNextVersionFromConfig(input: { configPath: string; bas
 
 function leftAlone({ version, state }: Version): AppStoreRelease {
   return { state: "under-review", version, summary: `${version} is ${state}, so it was left alone. The next run after it goes live sends the newest build.` };
+}
+
+const HOUR = 3_600_000;
+const inWords = (ms: number) => (ms < 72 * HOUR ? `${Math.floor(ms / HOUR)} hours` : `${Math.floor(ms / (24 * HOUR))} days`);
+
+/** Adds how long the version has been with App Review, when that is much longer than normal. A problem here never holds up a release. */
+async function sayIfLong(client: AppStoreConnectClient, appId: string, input: ReleaseInput, version: Version, versions: readonly Version[], release: AppStoreRelease): Promise<AppStoreRelease> {
+  // Apple has finished with these.
+  if (RELEASING_STATES.includes(version.state)) return release;
+  try {
+    const longReview = await readLongReview(client, appId, input, version, versions);
+    if (!longReview) return release;
+    const { submitted, waited, normal, waiting } = longReview;
+    return { ...release, longReview, summary: `${release.summary} ${version.version} was sent ${waited} ago, at ${submitted}. ${normal}${waiting ? ` ${waiting} waits behind it.` : ""}` };
+  } catch (error) {
+    const { message } = error as Error;
+    return { ...release, reviewNotChecked: message, summary: `${release.summary} How long ${version.version} has been there could not be checked: ${message}` };
+  }
+}
+
+/**
+ * Apple says when a version was sent and never when its review ended. But a version is only sent once the one before it
+ * is done, so the next submission shows the longest an approved review can have taken. An app that ships seldom has long
+ * gaps that say nothing about its reviews, so Apple's own figure sets the most: three times the app's normal, never under
+ * 2 days, by when Apple says it has done 90%, nor over 3.
+ */
+async function readLongReview(client: AppStoreConnectClient, appId: string, input: ReleaseInput, version: Version, versions: readonly Version[]): Promise<LongReview | undefined> {
+  const sent = list(await client.get("/v1/reviewSubmissions", { "filter[app]": appId, "filter[platform]": input.platform, include: "appStoreVersionForReview", limit: "200" }))
+    .map((raw) => ({ of: related(raw, "appStoreVersionForReview"), submitted: String(attributes(raw).submittedDate), at: Date.parse(String(attributes(raw).submittedDate)) }))
+    .filter(({ of, at }) => of !== undefined && !Number.isNaN(at)).sort((a, b) => a.at - b.at);
+  const current = sent.filter(({ of }) => of === version.id).at(-1);
+  if (!current) throw new Error("App Store Connect doesn't say when it was sent.");
+  const approved = versions.filter(({ state }) => APPROVED_ONCE.includes(state)).map(({ id }) => id);
+  // A version sent twice in a row was taken back or rejected the first time, so only its last time counts.
+  const took = sent.slice(0, -1).map(({ of, at }, index) => ({ of, next: sent[index + 1]!, ms: sent[index + 1]!.at - at }))
+    .filter(({ of, next }) => approved.includes(of!) && next.of !== of).slice(-3).map(({ ms }) => ms).sort((a, b) => a - b);
+  const usual = took[Math.floor(took.length / 2)] ?? Infinity;
+  const waited = (input.now ?? Date.now()) - current.at;
+  if (waited <= Math.max(48 * HOUR, Math.min(72 * HOUR, 3 * usual))) return undefined;
+
+  const attached = await attachedBuild(client, version.id);
+  const next = (await readBuilds(client, appId, input.platform)).find((build) => build.id === attached || mayGoPublic([build], input));
+  return {
+    version: version.version, submitted: current.submitted, waited: inWords(waited),
+    normal: 3 * usual < 72 * HOUR ? `This app's last reviews normally took ${inWords(usual + HOUR)} at most.` : "Apple says it finishes 90% of reviews in less than 48 hours.",
+    ...(next && next.id !== attached ? { waiting: `${next.version} (${next.number})` } : {})
+  };
 }
 
 /** The newest build that may go public. */
