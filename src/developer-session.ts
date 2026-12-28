@@ -5,6 +5,9 @@ import { Cookie, CookieJar } from "tough-cookie";
 import { createRequiresHuman, type RequiresHuman } from "./plan.js";
 
 export const DEVELOPER_BASE_URL = "https://developer.apple.com/services-account/QH65B2/";
+/** Apple's id for the push service on a key, and the environments a push key can have. */
+export const APNS = "U27F4V844T";
+export const APNS_ENVIRONMENTS: readonly string[] = ["prod", "sandbox", "all"];
 export type DeveloperReadPath = "account/auth/key/list" | "account/auth/key/get";
 /** Internal capability, not exported by the package entry point. */
 export const developerTransportAccess = Symbol("developerTransportAccess");
@@ -21,17 +24,23 @@ export type DeveloperErrorCode =
   | DeveloperLifecycleErrorCode;
 export type DeveloperLifecycleErrorCode =
   | "invalid_plan" | "stale_plan" | "resource_mismatch" | "resource_exists"
-  | "scope_mismatch" | "operation_pending" | "invalid_operation" | "unsafe_output";
+  | "scope_mismatch" | "operation_pending" | "invalid_operation" | "unsafe_output" | "key_limit";
+
+const EXPLANATIONS: Partial<Record<DeveloperErrorCode, string>> = {
+  sign_in_required: "You are signed out of Apple Developer.",
+  session_expired: "The saved Apple Developer session has expired, so you are signed out.",
+  key_limit: "The team already has as many keys of this kind as Apple allows. Revoke one that nothing uses, then plan again under a new name."
+};
 
 export class DeveloperError extends Error {
   readonly requiresHuman?: RequiresHuman;
-  constructor(readonly code: DeveloperErrorCode) {
-    super(`Developer operation failed (${code}).`);
+  constructor(readonly code: DeveloperErrorCode, readonly detail: string | undefined = EXPLANATIONS[code]) {
+    super(`Developer operation failed (${code}).${detail ? ` ${detail}` : ""}`);
     this.name = "DeveloperError";
     if (code === "session_expired" || code === "sign_in_required") {
       this.requiresHuman = createRequiresHuman({
         code: "developer_sign_in_required",
-        message: "Sign in to Apple Developer manually, then enroll a refreshed session.",
+        message: "Sign in to Apple Developer manually, then enroll the new session with `developer session import` and a new --session-file.",
         url: "https://developer.apple.com/account/"
       });
     } else if (code === "agreement_required") {

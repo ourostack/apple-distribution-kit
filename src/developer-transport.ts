@@ -12,6 +12,7 @@ export function developerApiResult(value: unknown): Record<string, unknown> {
     throw new DeveloperError("invalid_response");
   }
   if (value.resultCode === 2100) throw new DeveloperError("agreement_required");
+  if (value.resultCode === 29135) throw new DeveloperError("key_limit");
   if (value.resultCode !== 0) throw new DeveloperError("apple_error");
   return value;
 }
