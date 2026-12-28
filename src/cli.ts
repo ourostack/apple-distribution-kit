@@ -16,7 +16,7 @@ const argv = process.argv.slice(2);
 const exitCode = await cli(argv);
 process.exitCode = exitCode;
 
-if (argv[0] !== "update") {
+if (!argv.includes("update")) {
   const refused = exitCode === EXIT.usage || exitCode === EXIT.invalid;
   const line = behindLine(fileURLToPath(new URL("..", import.meta.url)), refused);
   if (line) process.stderr.write(`${line}\n`);

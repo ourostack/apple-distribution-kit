@@ -41,6 +41,9 @@ function succeeds(work: () => unknown): boolean {
   }
 }
 
+/** What a failed command said. TypeScript says it on stdout, which the error's own message leaves out. */
+const why = (error: unknown) => `${(error as Error).message}\n${(error as { stdout?: string }).stdout ?? ""}`.trim();
+
 const contents = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim() : undefined);
 const knownMain = (root: string) => join(root, ".git", "apple-distribution-kit-main");
 
@@ -52,9 +55,7 @@ function followsMain(root: string): boolean {
 
 function installPackages(folder: string): void {
   // --ignore-scripts: the kit's own `prepare` would build it here with every type checked again.
-  const install = () => run("npm", ["ci", "--ignore-scripts", "--prefer-offline", "--maxsockets=4", "--no-audit", "--no-fund", "--loglevel=error"], folder);
-  // A busy Mac drops downloads. What did arrive is cached, so a second try usually finishes.
-  if (!succeeds(install)) install();
+  run("npm", ["ci", "--ignore-scripts", "--prefer-offline", "--maxsockets=4", "--no-audit", "--no-fund", "--loglevel=error"], folder);
 }
 
 /** Takes the lock, or refuses while another update holds it. A lock its owner left behind is taken over. */
@@ -85,12 +86,18 @@ export function updateKit(root: string, install: (folder: string) => void = inst
     git(root, ["worktree", "prune"]);
   };
   try {
-    if (!succeeds(() => git(root, ["fetch", "-q", "origin", "main"], 10 * MINUTE))) {
-      throw new UpdateError("no_answer", EXIT.unavailable, "GitHub didn't answer, so the kit is as it was. Try again later.");
+    try {
+      git(root, ["fetch", "-q", "origin", "main"], 10 * MINUTE);
+    } catch (error) {
+      throw new UpdateError("no_answer", EXIT.unavailable, `The newest kit couldn't be fetched, so the one you have was kept. Try again later. ${why(error)}`);
     }
     const main = git(root, ["rev-parse", "FETCH_HEAD"]);
     const built = contents(join(root, BUILT_FROM));
-    if (git(root, ["status", "--porcelain", "--untracked-files=no"]) || !succeeds(() => git(root, ["merge-base", "--is-ancestor", "HEAD", main]))) {
+    const own = git(root, ["status", "--porcelain", "--untracked-files=no"])
+      || !succeeds(() => git(root, ["merge-base", "--is-ancestor", "HEAD", main]))
+      // A dry run of the merge, which fails when an untracked file sits where main has one.
+      || !succeeds(() => git(root, ["read-tree", "-n", "-m", "-u", "HEAD", main]));
+    if (own) {
       throw new UpdateError("own_changes", EXIT.error, `The kit at ${root} has changes of its own, so it was left alone. Move them to a branch in another folder, then run this again.`);
     }
     writeFileSync(knownMain(root), main);
@@ -106,7 +113,7 @@ export function updateKit(root: string, install: (folder: string) => void = inst
 
     clear();
     git(root, ["worktree", "add", "-q", "--detach", next, main]);
-    const samePackages = same(PACKAGES);
+    const samePackages = same(PACKAGES) && existsSync(join(root, "node_modules", "typescript"));
     try {
       if (samePackages) symlinkSync(join(root, "node_modules"), join(next, "node_modules"));
       else install(next);
@@ -115,16 +122,26 @@ export function updateKit(root: string, install: (folder: string) => void = inst
       run("chmod", ["755", join("dist", "cli.js")], next);
       run(process.execPath, [join("dist", "cli.js"), "--version"], next);
     } catch (error) {
-      throw new UpdateError("build_failed", EXIT.error, `The newest kit didn't build here, so the one you have was kept. ${(error as Error).message}`);
+      throw new UpdateError("build_failed", EXIT.error, `The newest kit didn't build here, so the one you have was kept. ${why(error)}`);
     }
     writeFileSync(join(next, BUILT_FROM), main);
 
     git(root, ["merge", "-q", "--ff-only", main]);
     const old = join(side, "old");
-    mkdirSync(old);
-    for (const folder of samePackages ? ["dist"] : ["node_modules", "dist"]) {
-      if (existsSync(join(root, folder))) renameSync(join(root, folder), join(old, folder));
-      renameSync(join(next, folder), join(root, folder));
+    mkdirSync(old, { recursive: true });
+    const undo: Array<() => void> = [];
+    const move = (folder: string, from: string, to: string) => {
+      renameSync(join(from, folder), join(to, folder));
+      undo.unshift(() => renameSync(join(to, folder), join(from, folder)));
+    };
+    try {
+      for (const folder of samePackages ? ["dist"] : ["node_modules", "dist"]) {
+        if (existsSync(join(root, folder))) move(folder, root, old);
+        move(folder, next, root);
+      }
+    } catch (error) {
+      for (const back of undo) back();
+      throw new UpdateError("not_swapped", EXIT.error, `The newest kit couldn't be put in place, so the one you have was kept. ${why(error)}`);
     }
     return { updated: true, commit: main, summary: `Updated the kit to ${short}. \`apple-distribution-kit --help\` lists what it can do now.` };
   } finally {

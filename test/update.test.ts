@@ -13,6 +13,8 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", [...identity
 const compiler = `import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 mkdirSync("dist", { recursive: true });
 const says = readFileSync("src/cli.ts", "utf8").trim();
+if (says === "blocked") mkdirSync("../old/dist/in-the-way", { recursive: true });
+if (says === "unreadable") { console.log("src/cli.ts: error TS1005"); process.exit(2); }
 writeFileSync("dist/cli.js", says === "broken" ? "process.exit(1)" : "console.log(" + JSON.stringify(says) + ")");`;
 const packages = vi.fn((folder: string) => {
   mkdirSync(join(folder, "node_modules/typescript/bin"), { recursive: true });
@@ -68,6 +70,13 @@ describe("updating an installed kit", { timeout: 60_000 }, () => {
     expect(says()).toBe("three");
     expect(packages).toHaveBeenCalledTimes(2);
 
+    // Someone cleared the packages, so they are installed again.
+    rmSync(join(root, "node_modules"), { recursive: true });
+    land({ "src/cli.ts": "four" });
+    update();
+    expect(says()).toBe("four");
+    expect(packages).toHaveBeenCalledTimes(3);
+
     const words = land({ "README.md": "words" });
     expect(update()).toMatchObject({ updated: true, summary: expect.stringContaining("commands are the same") });
     expect(git(root, "rev-parse", "HEAD")).toBe(words);
@@ -83,6 +92,13 @@ describe("updating an installed kit", { timeout: 60_000 }, () => {
     expect(refusal(update)).toMatchObject({ code: "build_failed", exit: 1 });
     expect(says()).toBe("one");
 
+    land({ "src/cli.ts": "unreadable" });
+    expect(refusal(update).message).toContain("error TS1005");
+    land({ "src/cli.ts": "blocked", "package-lock.json": "2" });
+    expect(refusal(update)).toMatchObject({ code: "not_swapped", exit: 1 });
+    expect(says()).toBe("one");
+    expect(existsSync(join(root, "node_modules/typescript"))).toBe(true);
+
     land({ "src/cli.ts": "mended" });
     git(root, "remote", "set-url", "origin", `${github}-gone`);
     expect(refusal(update)).toMatchObject({ code: "no_answer", exit: 5 });
@@ -96,8 +112,14 @@ describe("updating an installed kit", { timeout: 60_000 }, () => {
     const { update, land, root } = kit();
     writeFileSync(join(root, "src/cli.ts"), "mine");
     expect(refusal(update).code).toBe("own_changes");
+    git(root, "checkout", "-q", "src/cli.ts");
+    land({ "src/new.ts": "theirs" });
+    writeFileSync(join(root, "src/new.ts"), "mine");
+    expect(refusal(update).code).toBe("own_changes");
+    expect(readFileSync(join(root, "src/new.ts"), "utf8")).toBe("mine");
+    rmSync(join(root, "src/new.ts"));
+    writeFileSync(join(root, "src/cli.ts"), "mine");
     git(root, "commit", "-qam", "mine");
-    land({ "src/cli.ts": "two" });
     expect(refusal(update).code).toBe("own_changes");
     git(root, "checkout", "-qb", "topic");
     expect(refusal(update)).toMatchObject({ code: "not_a_clone", exit: 2 });
@@ -116,7 +138,7 @@ describe("updating an installed kit", { timeout: 60_000 }, () => {
     expect(existsSync(lock)).toBe(false);
   });
 
-  it("installs with npm, and tries a second time", () => {
+  it("installs with npm", () => {
     const { root } = kit();
     const bin = join(root, "../bin");
     mkdirSync(bin);
@@ -128,7 +150,7 @@ describe("updating an installed kit", { timeout: 60_000 }, () => {
     } finally {
       vi.unstubAllEnvs();
     }
-    expect(readFileSync(join(bin, "asked"), "utf8").trim().split("\n")).toHaveLength(2);
+    expect(readFileSync(join(bin, "asked"), "utf8")).toContain("ci --ignore-scripts");
   });
 });
 

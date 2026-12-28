@@ -28,7 +28,7 @@ apple-distribution-kit review screenshots --root distribution/app-store/screensh
 
 ### Keep it current
 
-`apple-distribution-kit update` brings your clone to the newest version. The new version is built beside the one you have and takes its place only if it starts, so you always have a working command. It leaves a clone with changes of its own alone.
+`apple-distribution-kit update` brings your clone to the newest version. The new version is built beside the one you have and takes its place only if it starts, so a download or build that fails leaves you the command you had. It leaves a clone with changes of its own alone.
 
 The agent plugin below updates itself, so its skills can name a command your kit doesn't have yet. When the kit is behind, any command says so. Where agents work, run `apple-distribution-kit update` on a schedule, such as every 15 minutes, and new commands are there before anyone asks for them. A kit from before `update` existed needs it by hand once: `git pull && npm ci && npm run build` in the clone.
 

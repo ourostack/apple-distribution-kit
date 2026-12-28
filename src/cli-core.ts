@@ -158,7 +158,7 @@ export function createCli(io: CliIo, dependencies: CliDependencies = {}): Cli {
       return validateManifestCommand(io, json, args);
     }
     if (command === "update") {
-      return updateCommand(io, json, dependencies.updateKit ?? updateKit);
+      return updateCommand(io, json, dependencies.updateKit ?? /* istanbul ignore next @preserve -- a test that ran the real one would update this very clone */ updateKit);
     }
     if (command === "plan") {
       return planCommand(io, json, args);
