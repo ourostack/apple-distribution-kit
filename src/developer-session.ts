@@ -146,7 +146,9 @@ function enrollmentJar(input: unknown, teamId: string): CookieJar {
       throw new DeveloperError("invalid_session", "None of these cookies is a current one for developer.apple.com. Sign in with that browser first, then export them again.");
     }
   } else {
-    if (!record(input) || input.teamId !== teamId) throw new DeveloperError("team_mismatch");
+    if (!record(input) || input.teamId !== teamId) {
+      throw new DeveloperError("team_mismatch", "The input is either a plain list of a browser's cookies, or an object with this team's `teamId` and its `cookies`.");
+    }
     if (!Array.isArray(input.cookies) || input.cookies.length === 0) throw new DeveloperError("invalid_session");
     cookies = input.cookies.map(enrollmentCookie);
   }

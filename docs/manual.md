@@ -598,14 +598,15 @@ an explicit private session file; `keys get` also requires a key ID of the same 
 Unknown, duplicate and missing options are errors. Never put cookie values in arguments.
 
 The enrollment input is a private file or stdin. It can be a signed-in browser's cookies as a plain list, exactly as
-Playwright's `context.cookies()` or Chrome's DevTools Protocol gives them:
+Playwright gives them for Apple's Developer pages:
 
 ```js
-writeFileSync(privateFile, JSON.stringify(await context.cookies()), { mode: 0o600 });
+writeFileSync(privateFile, JSON.stringify(await context.cookies("https://developer.apple.com/services-account/QH65B2/")), { mode: 0o600 });
 ```
 
 The kit keeps the ones Apple's Developer pages use, drops the rest, and refuses a list with none. So an agent with its
-own signed-in browser can enroll without a person. Delete the cookie file afterwards.
+own signed-in browser can enroll without a person. Delete the cookie file afterwards, and run `developer status` to check
+that Apple accepts the session: import itself asks Apple nothing.
 
 Or name the team and give exactly the cookies to use, where one that doesn't fit is an error:
 

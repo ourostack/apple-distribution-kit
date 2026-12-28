@@ -38,13 +38,13 @@ const signingNeedles = [
 ];
 
 describe("apple-distribution agent plugin", () => {
-  it("declares its skills folder in both manifests, with matching names and versions", () => {
+  it("declares its skills folder in both manifests, with matching names and no version, which would keep hosts on an old copy", () => {
     const copilot = JSON.parse(readFileSync(join(plugin, "plugin.json"), "utf8"));
     const claude = JSON.parse(readFileSync(join(plugin, ".claude-plugin", "plugin.json"), "utf8"));
     expect(copilot.skills).toBe("./skills/");
     expect(claude.skills).toBe("./skills/");
     expect(claude.name).toBe(copilot.name);
-    expect(claude.version).toBe(copilot.version);
+    expect([claude.version, copilot.version]).toEqual([undefined, undefined]);
   });
 
   it("is offered by the repository's marketplace, which is how a host installs it", () => {

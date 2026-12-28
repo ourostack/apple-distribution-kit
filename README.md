@@ -35,7 +35,7 @@ copilot plugin marketplace add ourostack/apple-distribution-kit
 copilot plugin install apple-distribution@apple-distribution-kit
 ```
 
-For Claude Code, run the same two commands with `claude` in place of `copilot`. Any other host that reads plugins can use that folder. The skills moved here from `ourostack/ouroboros-skills`.
+For Claude Code, run the same two commands with `claude` in place of `copilot`. Any other host that reads plugins can use that folder. The plugin is only the skills: it doesn't install or update the `apple-distribution-kit` command, so do that as in the quick start. The skills moved here from `ourostack/ouroboros-skills`.
 
 ## A minimal manifest
 
