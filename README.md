@@ -35,7 +35,22 @@ copilot plugin marketplace add ourostack/apple-distribution-kit
 copilot plugin install apple-distribution@apple-distribution-kit
 ```
 
-For Claude Code, run the same two commands with `claude` in place of `copilot`. Any other host that reads plugins can use that folder. The plugin is only the skills: it doesn't install or update the `apple-distribution-kit` command, so do that as in the quick start. The skills moved here from `ourostack/ouroboros-skills`.
+For Claude Code, run the same two commands with `claude` in place of `copilot`. Any other host that reads plugins can use that folder.
+
+The installed plugin stays as it is until you turn on its updates. Do that in `~/.copilot/settings.json` for Copilot CLI and `~/.claude/settings.json` for Claude Code, by adding `"autoUpdate": true` to the entry the first command made:
+
+```json
+"extraKnownMarketplaces": {
+  "apple-distribution-kit": {
+    "source": { "source": "github", "repo": "ourostack/apple-distribution-kit" },
+    "autoUpdate": true
+  }
+}
+```
+
+After that, a skill changed on `main` arrives by itself, with no version to raise. Copilot CLI updates the plugin when a session starts. Claude Code updates it in the background of an interactive session, and has the new skills at the next start or after `/reload-plugins`.
+
+The plugin is only the skills: it doesn't install or update the `apple-distribution-kit` command, so do that as in the quick start. The skills moved here from `ourostack/ouroboros-skills`.
 
 ## A minimal manifest
 
