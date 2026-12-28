@@ -894,8 +894,9 @@ describe("guarded push key lifecycle", () => {
     [{ environment: "all" }, "one key for prod and one for sandbox"],
     [{ scope: "team" }, "takes no primary app"],
     [{ scope: "team", primaryAppId: undefined }, "takes no primary app"],
-    [{ primaryAppId: undefined }, "primary app id and identifier"],
-    [{ primaryAppIdentifier: undefined }, "primary app id and identifier"],
+    [{ primaryAppId: undefined }, "ten-character id"],
+    [{ primaryAppId: primaryAppIdentifier }, "ten-character id"],
+    [{ primaryAppIdentifier: `${pushTeam}.${primaryAppIdentifier}` }, "without the team id"],
     [{ service: undefined }, "Only a push key has a scope"],
     [{ service: "other" }, "invalid_arguments"],
     [{ scope: "topic" }, "invalid_arguments"]
@@ -922,7 +923,14 @@ describe("guarded push key lifecycle", () => {
     const s = push();
     await s.plan();
     s.answers.set("create", () => json({ resultCode: 29135 }));
-    expect(await kit.applyDeveloperKey(s.common)).toMatchObject({ state: "uncertain", errorCode: "key_limit" });
+    let out = "", err = "";
+    const cli = kit.createCli({ stdout: v => { out += v; }, stderr: v => { err += v; } }, { developer: { fetch: s.common.fetch } });
+    const scope = ["--team-id", pushTeam, "--environment", "prod", "--session-file", s.common.sessionFile, "--plan-file", s.common.planFile];
+    expect(await cli(["developer", "keys", "apply", ...scope, "--json"])).toBe(5);
+    expect(JSON.parse(out)).toMatchObject({ ok: false, result: { state: "uncertain", errorCode: "key_limit" },
+      message: expect.stringContaining("Revoke one that nothing uses") });
+    expect(await cli(["developer", "keys", "reconcile", ...scope])).toBe(5);
+    expect(err).toContain("Revoke one that nothing uses");
     expect(await kit.applyDeveloperKey(s.common)).toMatchObject({ state: "uncertain", errorCode: "key_limit" });
     expect(s.creates()).toHaveLength(1);
   });
@@ -970,7 +978,7 @@ describe("guarded push key lifecycle", () => {
       "--environment", "prod", "--primary-app-id", primaryAppId, "--primary-app-identifier", primaryAppIdentifier,
       "--session-file", s.common.sessionFile, "--plan-file", s.common.planFile, "--json"])).toBe(5);
     expect(JSON.parse(out).error).toMatchObject({ code: "sign_in_required", problem: expect.stringContaining("You are signed out of Apple Developer."),
-      fix: expect.stringContaining("Sign in to Apple Developer") });
+      fix: expect.stringContaining("developer session import") });
     expect(existsSync(s.common.planFile)).toBe(false);
   });
 
@@ -979,6 +987,9 @@ describe("guarded push key lifecycle", () => {
     await s.plan();
     expect(Object.keys(JSON.parse(readFileSync(s.common.planFile, "utf8"))).sort()).toEqual(["action", "apiVersion", "creationPayload",
       "environment", "fingerprint", "hash", "keyName", "operationId", "primaryAppId", "primaryAppIdentifier", "teamId", "version"]);
+    // The fingerprint as plans made before push keys worked it out, so one of those still applies.
+    expect(JSON.parse(readFileSync(s.common.planFile, "utf8")).fingerprint).toBe(createHash("sha256").update(
+      JSON.stringify({ apiVersion: "v2", primaryAppId, primaryAppIdentifier, teamId: pushTeam })).digest("hex"));
   });
 });
 

@@ -633,7 +633,8 @@ only after HTTP 200, a JSON schema with numeric `resultCode: 0`, and valid keys.
 List uses 50 keys per page, rejects duplicate/non-progressing pages, and fails
 instead of silently returning partial data at the 100-page limit. Get verifies the
 returned key ID. Summaries contain only `keyId`, `keyName`, validated `serviceIds`,
-`canDownload` and `canRevoke`; service configurations, creator identity and private
+`canDownload`, `canRevoke` and, for a push key, `push` with its scope, environment and (from `get`) apps; other
+service configurations, creator identity and private
 key payloads are never returned.
 
 Only the supported pinned Developer paths receive credentials; no arbitrary URL,
@@ -736,8 +737,11 @@ Apple gives the file once. Put it in your vault, check that it's there, then del
   app that needs both takes two keys.
 - A key with `--scope team` can notify every app the team has, and may use `all`. It takes no primary app. Choose it
   only when that reach is what you want.
-- Apple allows few push keys. When the team has as many as it may, apply answers `key_limit`. Revoke one that nothing
-  uses, then plan again under a new name: the plan that was refused stays closed.
+- [Apple allows](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns)
+  200 one-app keys for each environment, but only two whole-team keys. When there's no room, apply answers `key_limit`.
+  Revoke one that nothing uses, then plan again under a new name: the plan that was refused stays closed.
+- To see which push keys exist, run `keys list`. A push key has `push`, with its scope and environment. `keys get` adds
+  the apps it can notify.
 - If you're signed out, plan says so and writes nothing.
 
 ## Sign in with Apple plan / apply / reconcile
@@ -963,7 +967,8 @@ body, postcondition or persistence outcomes remain `state: "uncertain"` with no
 automatic PATCH retry. Read-only reconcile can verify the full intended
 postcondition or retain uncertainty; agreement/sign-in failures keep their
 native manual gates. CLI uncertainty is `{ok:false,result:{state:"uncertain",
-...}}` with exit 5. Pre-effect refusals use the existing sanitized error
+...},message}` with exit 5; `message` says why, when that's known, and goes to
+stderr without `--json`. Pre-effect refusals use the existing sanitized error
 envelope. Public outputs contain resource/configuration metadata, never cookies,
 CSRF, raw server objects, creator information or private paths.
 Once a pending intent exists, reconciliation session-load failures also retain

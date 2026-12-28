@@ -44,6 +44,21 @@ function client(fetch: typeof globalThis.fetch, input: unknown = enrollment()): 
 }
 
 describe("Developer read-only transport", () => {
+  it.each([
+    [{ scope: "topic", environment: "prod" }, { scope: "app", environment: "prod" }],
+    [{ scope: "topic", environment: "sandbox", configurations: [{ identifier: "TEAM123456.org.example.primary" }] },
+      { scope: "app", environment: "sandbox", apps: ["org.example.primary"] }],
+    [{ scope: "team", environment: "all", configurations: [] }, { scope: "team", environment: "all" }],
+    [{ scope: "other", environment: "prod" }, undefined], [{ scope: "team" }, undefined], [{ scope: "team", environment: "other" }, undefined]
+  ])("says what a push key reaches: %j", async (service, push) => {
+    const c = client(async () => response({ resultCode: 0, keys: [{ ...key, services: [{ id: "U27F4V844T", name: "APNs", ...service }] }] }));
+    expect((await c.keys.get("ABC123DE45")).push).toEqual(push);
+  });
+  it.each([null, {}])("refuses a push key whose app is %j", async app => {
+    const c = client(async () => response({ resultCode: 0, keys: [{ ...key, services: [{ id: "U27F4V844T", name: "APNs",
+      scope: "topic", environment: "prod", configurations: [app] }] }] }));
+    await expect(c.keys.get("ABC123DE45")).rejects.toMatchObject({ code: "invalid_response" });
+  });
   it("uses only pinned read paths, scoped forms and sanitized summaries", async () => {
     const seen: { url: string; init: RequestInit }[] = [];
     const c = client(async (url, init) => {

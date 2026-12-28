@@ -1,4 +1,4 @@
-import { DeveloperError, DeveloperSession, validateDeveloperId, type DeveloperReadPath } from "./developer-session.js";
+import { APNS, APNS_ENVIRONMENTS, DeveloperError, DeveloperSession, validateDeveloperId, type DeveloperReadPath } from "./developer-session.js";
 import { createDeveloperTransport, developerRecord as record } from "./developer-transport.js";
 export { DeveloperError } from "./developer-session.js";
 export type { DeveloperErrorCode } from "./developer-session.js";
@@ -9,6 +9,8 @@ export interface DeveloperKeySummary {
   serviceIds: string[];
   canDownload: boolean;
   canRevoke: boolean;
+  /** What a push key reaches. `apps` is there only when one key is read, because Apple's list leaves it out. */
+  push?: { scope: "app" | "team"; environment: string; apps?: string[] };
 }
 export interface DeveloperClientOptions {
   teamId: string;
@@ -34,7 +36,19 @@ function summary(value: unknown): DeveloperKeySummary {
     if (!record(service) || !text(service.id, 128) || !/^[A-Za-z0-9_.-]+$/.test(service.id)) throw new DeveloperError("invalid_response");
     return service.id;
   });
-  return { keyId: value.keyId, keyName: value.keyName, serviceIds, canDownload: value.canDownload, canRevoke: value.canRevoke };
+  const push = value.services.map(pushReach).find(reach => reach !== undefined);
+  return { keyId: value.keyId, keyName: value.keyName, serviceIds, canDownload: value.canDownload, canRevoke: value.canRevoke,
+    ...(push ? { push } : {}) };
+}
+function pushReach(service: Record<string, unknown>): DeveloperKeySummary["push"] {
+  const { id, scope, environment, configurations } = service;
+  if (id !== APNS || (scope !== "topic" && scope !== "team") || !text(environment, 16) || !APNS_ENVIRONMENTS.includes(environment)) return undefined;
+  const reach = { scope: scope === "topic" ? "app" as const : "team" as const, environment };
+  if (scope === "team" || !Array.isArray(configurations)) return reach;
+  return { ...reach, apps: configurations.map((app: unknown) => {
+    if (!record(app) || !text(app.identifier, 266)) throw new DeveloperError("invalid_response");
+    return app.identifier.replace(/^[A-Z0-9]{10}\./, "");
+  }) };
 }
 
 export function createDeveloperClient(options: DeveloperClientOptions): DeveloperClient {

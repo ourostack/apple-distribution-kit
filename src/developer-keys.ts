@@ -5,7 +5,7 @@ import {
 import { createHash, createPrivateKey, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import {
-  acquireDeveloperPrivateLock, assertDeveloperPlatform, checkDeveloperPrivateFile, checkDeveloperPrivateParents,
+  APNS, APNS_ENVIRONMENTS, acquireDeveloperPrivateLock, assertDeveloperPlatform, checkDeveloperPrivateFile, checkDeveloperPrivateParents,
   DeveloperError, loadDeveloperSession, readDeveloperPrivateInput, releaseDeveloperPrivateLock,
   removeDeveloperOwnedFile, syncDeveloperPrivateDirectory, validateDeveloperId, verifyDeveloperPrivateLock,
   writeDeveloperPrivateStore, type DeveloperPrivateLock
@@ -16,8 +16,6 @@ import { canonical, digest, validHash, uuid, directory, safeBoundary,
   saveOperation as savePrivateOperation, allOperations as allPrivateOperations } from "./developer-private-operations.js";
 
 const SIWA = "APPLE_ID_AUTH_KEY_CONFIGURATION";
-const APNS = "U27F4V844T";
-const APNS_ENVIRONMENTS = ["prod", "sandbox", "all"];
 type Action = "create" | "revoke" | "download";
 type ApiVersion = "legacy" | "v2";
 export interface DeveloperKeyScope {
@@ -119,9 +117,13 @@ function text(value: unknown, max = 256): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
 }
 function validatePrimary(value: Target, teamId: string): void {
-  validateDeveloperId(value.primaryAppId);
+  if (!text(value.primaryAppId) || !/^[A-Z0-9]{10}$/.test(value.primaryAppId)) {
+    throw new DeveloperError("invalid_arguments", "The primary app id is Apple's own ten-character id for the app, not its bundle identifier.");
+  }
   if (!text(value.primaryAppIdentifier, 255) || !/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(value.primaryAppIdentifier) ||
-    value.primaryAppIdentifier.startsWith(`${teamId}.`)) throw new DeveloperError("invalid_arguments");
+    value.primaryAppIdentifier.startsWith(`${teamId}.`)) {
+    throw new DeveloperError("invalid_arguments", "The primary app identifier is the app's bundle identifier, without the team id.");
+  }
 }
 export function validateKeyTarget(target: Target, teamId: string, environment: string): void {
   if (target.service === undefined) {
@@ -142,9 +144,6 @@ export function validateKeyTarget(target: Target, teamId: string, environment: s
   if (environment === "all") {
     throw new DeveloperError("invalid_arguments", "Apple makes a push key for one app work in one environment. " +
       "Plan one key for prod and one for sandbox, or one key with scope team that can notify every app the team has.");
-  }
-  if (target.primaryAppId === undefined || target.primaryAppIdentifier === undefined) {
-    throw new DeveloperError("invalid_arguments", "A push key for one app needs that app's primary app id and identifier.");
   }
   validatePrimary(target, teamId);
 }
@@ -655,7 +654,8 @@ async function reconcileKey(options: DeveloperKeyScope): Promise<DeveloperKeyRec
   try {
     const op = existingOperation(dir, plan);
     if (!op) throw new DeveloperError("invalid_operation");
-    if (op.state === "completed" || plan.action === "download") return replay(plan, op);
+    // Apple said no to a key over its limit, so there is nothing to look for.
+    if (op.state === "completed" || plan.action === "download" || op.receipt?.errorCode === "key_limit") return replay(plan, op);
     let completed: DeveloperKeyReceipt;
     try {
       const t = transport(options);
