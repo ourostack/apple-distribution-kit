@@ -596,7 +596,18 @@ apple-distribution-kit developer keys get --key-id ABC123DE45 \
 Every command requires an explicit ten-character uppercase alphanumeric team ID and
 an explicit private session file; `keys get` also requires a key ID of the same syntax.
 Unknown, duplicate and missing options are errors. Never put cookie values in arguments.
-The enrollment input is a private file or stdin containing:
+
+The enrollment input is a private file or stdin. It can be a signed-in browser's cookies as a plain list, exactly as
+Playwright's `context.cookies()` or Chrome's DevTools Protocol gives them:
+
+```js
+writeFileSync(privateFile, JSON.stringify(await context.cookies()), { mode: 0o600 });
+```
+
+The kit keeps the ones Apple's Developer pages use, drops the rest, and refuses a list with none. So an agent with its
+own signed-in browser can enroll without a person. Delete the cookie file afterwards.
+
+Or name the team and give exactly the cookies to use, where one that doesn't fit is an error:
 
 ```ts
 {
@@ -614,7 +625,7 @@ The enrollment input is a private file or stdin containing:
 }
 ```
 
-Enrollment rejects expired, insecure or out-of-scope cookies. Only cookies eligible
+Expired, insecure and out-of-scope cookies are never enrolled. Only cookies eligible
 for `https://developer.apple.com/services-account/QH65B2/` are accepted, with
 domain/path/expiry semantics supplied by `tough-cookie`. No browser profiles are
 enumerated, decrypted or imported. The input and destination must have private,

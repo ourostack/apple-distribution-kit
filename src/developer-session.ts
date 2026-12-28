@@ -40,7 +40,7 @@ export class DeveloperError extends Error {
     if (code === "session_expired" || code === "sign_in_required") {
       this.requiresHuman = createRequiresHuman({
         code: "developer_sign_in_required",
-        message: "Sign in to Apple Developer manually, then enroll the new session with `developer session import` and a new --session-file.",
+        message: "Sign in to Apple Developer, then run `developer session import` with that browser's cookies and a new --session-file. An agent whose team has a signed-in browser for this can do both.",
         url: "https://developer.apple.com/account/"
       });
     } else if (code === "agreement_required") {
@@ -115,29 +115,44 @@ function eligible(cookie: Cookie, ignoreExpiry = false): boolean {
   } catch { return false; }
 }
 
+function enrollmentCookie(item: unknown): Cookie {
+  if (!record(item) || typeof item.name !== "string" || typeof item.value !== "string" ||
+    !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(item.name) || /[\x00-\x20\x7f;\\",]/.test(item.value) ||
+    typeof item.domain !== "string" || typeof item.path !== "string" || !item.path.startsWith("/") ||
+    typeof item.secure !== "boolean" || typeof item.httpOnly !== "boolean" ||
+    typeof item.expires !== "number" || !Number.isFinite(item.expires) ||
+    (item.expires !== -1 && item.expires <= Date.now() / 1000) ||
+    (item.sameSite !== undefined && !["Strict", "Lax", "None"].includes(String(item.sameSite)))) {
+    throw new DeveloperError("invalid_session");
+  }
+  const expires = item.expires === -1 ? "Infinity" : new Date(item.expires * 1000);
+  if (expires instanceof Date && !Number.isFinite(expires.getTime())) throw new DeveloperError("invalid_session");
+  const cookie = new Cookie({
+    key: item.name, value: item.value, domain: item.domain.replace(/^\./, "").toLowerCase(),
+    path: item.path, secure: item.secure, httpOnly: item.httpOnly, expires,
+    hostOnly: !item.domain.startsWith("."),
+    ...(item.sameSite === undefined ? {} : { sameSite: String(item.sameSite).toLowerCase() as "strict" | "lax" | "none" })
+  });
+  if (!eligible(cookie)) throw new DeveloperError("invalid_session");
+  return cookie;
+}
+
 function enrollmentJar(input: unknown, teamId: string): CookieJar {
-  if (!record(input) || input.teamId !== teamId) throw new DeveloperError("team_mismatch");
-  if (!Array.isArray(input.cookies) || input.cookies.length === 0 || input.cookies.length > 200) throw new DeveloperError("invalid_session");
-  const jar = new CookieJar();
-  for (const item of input.cookies) {
-    if (!record(item) || typeof item.name !== "string" || typeof item.value !== "string" ||
-      !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(item.name) || /[\x00-\x20\x7f;\\",]/.test(item.value) ||
-      typeof item.domain !== "string" || typeof item.path !== "string" || !item.path.startsWith("/") ||
-      typeof item.secure !== "boolean" || typeof item.httpOnly !== "boolean" ||
-      typeof item.expires !== "number" || !Number.isFinite(item.expires) ||
-      (item.expires !== -1 && item.expires <= Date.now() / 1000) ||
-      (item.sameSite !== undefined && !["Strict", "Lax", "None"].includes(String(item.sameSite)))) {
-      throw new DeveloperError("invalid_session");
+  let cookies: Cookie[];
+  if (Array.isArray(input)) {
+    // A browser's own export holds cookies for other sites and paths. Keep only the ones Apple's keys pages use.
+    cookies = input.flatMap(item => { try { return [enrollmentCookie(item)]; } catch { return []; } });
+    if (cookies.length === 0) {
+      throw new DeveloperError("invalid_session", "None of these cookies is a current one for developer.apple.com. Sign in with that browser first, then export them again.");
     }
-    const expires = item.expires === -1 ? "Infinity" : new Date(item.expires * 1000);
-    if (expires instanceof Date && !Number.isFinite(expires.getTime())) throw new DeveloperError("invalid_session");
-    const cookie = new Cookie({
-      key: item.name, value: item.value, domain: item.domain.replace(/^\./, "").toLowerCase(),
-      path: item.path, secure: item.secure, httpOnly: item.httpOnly, expires,
-      hostOnly: !item.domain.startsWith("."),
-      ...(item.sameSite === undefined ? {} : { sameSite: String(item.sameSite).toLowerCase() as "strict" | "lax" | "none" })
-    });
-    if (!eligible(cookie)) throw new DeveloperError("invalid_session");
+  } else {
+    if (!record(input) || input.teamId !== teamId) throw new DeveloperError("team_mismatch");
+    if (!Array.isArray(input.cookies) || input.cookies.length === 0) throw new DeveloperError("invalid_session");
+    cookies = input.cookies.map(enrollmentCookie);
+  }
+  if (cookies.length > 200) throw new DeveloperError("invalid_session");
+  const jar = new CookieJar();
+  for (const cookie of cookies) {
     try { jar.setCookieSync(cookie, DEVELOPER_BASE_URL); } catch { throw new DeveloperError("invalid_session"); }
   }
   return jar;

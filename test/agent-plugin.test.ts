@@ -47,6 +47,14 @@ describe("apple-distribution agent plugin", () => {
     expect(claude.version).toBe(copilot.version);
   });
 
+  it("is offered by the repository's marketplace, which is how a host installs it", () => {
+    const repository = join(__dirname, "..");
+    const market = JSON.parse(readFileSync(join(repository, ".claude-plugin", "marketplace.json"), "utf8"));
+    const [offered] = market.plugins;
+    expect(JSON.parse(readFileSync(join(repository, offered.source, "plugin.json"), "utf8")).name).toBe(offered.name);
+    expect(readFileSync(join(repository, "README.md"), "utf8")).toContain(`copilot plugin install ${offered.name}@${market.name}`);
+  });
+
   it("ships each skill with a SKILL.md whose name matches its folder", () => {
     const skills = readdirSync(join(plugin, "skills")).sort();
     expect(skills).toEqual(["build-native-apple-app", "mac-app-distribution", "sign-apple-apps"]);
