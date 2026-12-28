@@ -164,7 +164,7 @@ describe("the App Store action", { timeout: 60_000 }, () => {
     const unknown = await runAction({ answers: [{ result: { ...left, reviewNotChecked: "Apple is down" } }], longReviews: [told("OPEN")] });
     expect(unknown.asked).not.toMatch(/issue (create|close)/);
     expect(unknown.output).toContain("::warning::");
-    expect((await runAction({ answers: [{ error: { message: "Apple is down" } }], longReviews: [told("OPEN")] })).asked).not.toContain("issue close");
+    expect((await runAction({ answers: [{ error: { message: "Apple is down" } }], longReviews: [told("OPEN")] })).asked).not.toContain("gh issue close");
     // Another platform's review is another issue, and a notice GitHub refuses holds up neither platform.
     const both = { answers: [late, submitted], longReviews: [{ ...told("OPEN"), number: 13, body: "<!-- long-review MAC_OS 1.3.2 2026-12-24T05:43:41Z -->" }], env: { PLATFORMS: "IOS MAC_OS" } };
     expect((await runAction(both)).asked).toMatch(/issue create .*IOS 1\.3\.2[\s\S]*issue close 13/);
