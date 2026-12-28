@@ -58,11 +58,11 @@ function installPackages(folder: string): void {
   run("npm", ["ci", "--ignore-scripts", "--prefer-offline", "--maxsockets=4", "--no-audit", "--no-fund", "--loglevel=error"], folder);
 }
 
-/** Takes the lock, or refuses while another update holds it. A lock its owner left behind is taken over. */
+/** Takes the lock, or refuses while another update holds it. One whose owner died, or is older than any update can run, is taken over. */
 function lock(root: string): () => void {
   const file = join(root, ".git", "apple-distribution-kit-update.lock");
   const holder = contents(file);
-  if (holder && succeeds(() => process.kill(Number(holder), 0)) && Date.now() - statSync(file).mtimeMs < 120 * MINUTE) {
+  if (holder && succeeds(() => process.kill(Number(holder), 0)) && Date.now() - statSync(file).mtimeMs < 240 * MINUTE) {
     throw new UpdateError("update_running", EXIT.unavailable, "Another update of the kit is running. Try again in a few minutes.");
   }
   rmSync(file, { force: true });
