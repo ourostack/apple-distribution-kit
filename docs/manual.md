@@ -387,13 +387,13 @@ The reason text lives in Resolution Center, and only a signed-in Apple ID web se
 
 Both results come from [spoonjoy-apple run 40384846591](https://github.com/spoonjoy/spoonjoy-apple/actions/runs/40384846591). The iris paths are unofficial; they were observed in [App-Store-Connect-CLI #775](https://github.com/rudrankriyam/App-Store-Connect-CLI/issues/775) and may change.
 
-`readReviewMessages(get, { appId, submissionId })` reads the threads, messages (converted from HTML to text) and rejection reasons. `get` is your own authenticated GET against `https://appstoreconnect.apple.com`. The kit never takes the session itself. When the session is missing, the result carries a `requiresHuman` asking the operator to sign in.
+`readReviewMessages(get, { appId, submissionId })` reads the threads, messages (converted from HTML to text) and rejection reasons. `get` is your own authenticated GET against `https://appstoreconnect.apple.com`. The kit never takes the session itself. When the session is missing, the result carries a `requiresHuman` asking the operator to sign in. Follow the steps below first, because agents with their own account sign in themselves.
 
-To get a session without handling credentials, borrow the operator's signed-in browser:
+To get a session, pick the browser first. If the operator has given agents their own App Store Connect account, use the agents' own browser profile. Otherwise borrow the operator's signed-in browser. Then:
 
-1. Start Playwright MCP in extension mode against the operator's browser profile that has the Playwright Extension. It reads the connection token from the profile; never print it, and redact it from the connect page's address in any output.
+1. Start Playwright MCP in extension mode against that browser profile, which needs the Playwright Extension. It reads the connection token from the profile; never print it, and redact it from the connect page's address in any output.
 2. Run navigation and actions in one MCP session. Each new session opens a new connect page.
-3. Open `https://appstoreconnect.apple.com/apps`. If it lands on `/login`, the session has expired. Signing in is the operator's step (passkey or two-factor), so ask them; never type a password.
+3. Open `https://appstoreconnect.apple.com/apps`. If it lands on `/login`, nobody is signed in, or the session has expired. In the agents' profile, sign in with the agents' account, using a tool that fills in the password without showing it to you. If there is no such account or tool, or Apple asks for something you can't do, ask the operator to sign in. Never type a password yourself, and never ask for one.
 4. From that page, call `fetch(path, { credentials: "include" })` for `/iris/v1/resolutionCenterThreads?filter[reviewSubmission]=<submission id>`, then `/iris/v1/resolutionCenterThreads/<thread id>/resolutionCenterMessages?include=fromActor,rejections`, and pass that as `get`.
 
 Never write session cookies or the extension token to git, logs, issue or PR text, or notes.
