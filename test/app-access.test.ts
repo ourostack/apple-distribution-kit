@@ -77,7 +77,7 @@ describe("enableCapability", () => {
 });
 
 /** Apple with one app, an internal and an external group, and the testers it knows by address. */
-function fakeTestFlight(options: { groups?: string[]; testers?: Record<string, string[]>; refuse?: AppStoreConnectError } = {}) {
+function fakeTestFlight(options: { groups?: string[]; testers?: Record<string, string[]>; hidden?: boolean; state?: string; refuseInvite?: AppStoreConnectError; refuse?: AppStoreConnectError } = {}) {
   const testers = new Map(Object.entries(options.testers ?? {}));
   const sent: AppStoreConnectRequest[] = [];
   const client: AppStoreConnectClient = {
@@ -88,11 +88,16 @@ function fakeTestFlight(options: { groups?: string[]; testers?: Record<string, s
       }
       expect(path).toBe("/v1/betaTesters");
       const group = query["filter[betaGroups]"];
-      return { data: [...testers].filter(([email, groups]) => email === query["filter[email]"]!.toLowerCase() && (!group || groups.includes(group))).map(([email]) => ({ id: `ID-${email}`, attributes: { email } })) };
+      if (options.hidden && group) return { data: [] };
+      return { data: [...testers].filter(([email, groups]) => email === query["filter[email]"]!.toLowerCase() && (!group || groups.includes(group))).map(([email]) => ({ id: `ID-${email}`, attributes: { email, state: options.state ?? "INVITED" } })) };
     },
     request: async (request) => {
       sent.push(request);
       if (options.refuse) throw options.refuse;
+      if (request.path === "/v1/betaTesterInvitations") {
+        if (options.refuseInvite) throw options.refuseInvite;
+        return { ok: true };
+      }
       const { data } = request.body as { data: { attributes: { email: string }; relationships: { betaGroups: { data: { id: string }[] } } } & { id: string }[] };
       if (request.path === "/v1/betaTesters") {
         if (testers.has(data.attributes.email)) throw refusal(409, "Tester exists");
@@ -108,18 +113,43 @@ function fakeTestFlight(options: { groups?: string[]; testers?: Record<string, s
 
 describe("addTester", () => {
   const riley = { bundleId: "app.example", email: "riley@example.com", group: "Pals" };
+  const invitation = {
+    method: "POST",
+    path: "/v1/betaTesterInvitations",
+    body: { data: { type: "betaTesterInvitations", relationships: { betaTester: { data: { type: "betaTesters", id: "ID-riley@example.com" } }, app: { data: { type: "apps", id: "APP" } } } } }
+  };
 
   it("previews without changing anything, then adds the person once", async () => {
     const apple = fakeTestFlight();
     const planned = await addTester(apple.client, { ...riley, dryRun: true });
     expect(planned).toMatchObject({ state: "planned", summary: expect.stringMatching(/^Would add riley@example\.com to the external TestFlight group "Pals" of app\.example\. .*Nothing was changed\.$/) });
     expect(apple.sent).toEqual([]);
-    await expect(addTester(apple.client, riley)).resolves.toMatchObject({ state: "done", confirmed: true });
+    await expect(addTester(apple.client, riley)).resolves.toMatchObject({ state: "done", confirmed: true, ready: false, summary: expect.stringContaining("Invite sent, not ready") });
     expect(apple.sent).toEqual([
-      { method: "POST", path: "/v1/betaTesters", body: { data: { type: "betaTesters", attributes: { email: "riley@example.com" }, relationships: { betaGroups: { data: [{ type: "betaGroups", id: "PALS" }] } } } } }
+      { method: "POST", path: "/v1/betaTesters", body: { data: { type: "betaTesters", attributes: { email: "riley@example.com" }, relationships: { betaGroups: { data: [{ type: "betaGroups", id: "PALS" }] } } } } },
+      invitation
     ]);
-    await expect(addTester(apple.client, { ...riley, email: "Riley@Example.com" })).resolves.toMatchObject({ state: "already" });
-    expect(apple.sent).toHaveLength(1);
+    await expect(addTester(apple.client, { ...riley, email: "Riley@Example.com" })).resolves.toMatchObject({ state: "done", ready: false });
+    expect(apple.sent.slice(2)).toEqual([invitation]);
+  });
+
+  it("says ready only when Apple shows they have the app, and then sends nothing", async () => {
+    const testers = { "riley@example.com": ["PALS"] };
+    for (const state of ["ACCEPTED", "INSTALLED"]) {
+      const apple = fakeTestFlight({ testers, state });
+      await expect(addTester(apple.client, riley)).resolves.toMatchObject({ state: "already", ready: true });
+      expect(apple.sent).toEqual([]);
+      const joining = fakeTestFlight({ testers: { "riley@example.com": ["ELSEWHERE"] }, state });
+      await expect(addTester(joining.client, riley)).resolves.toMatchObject({ state: "done", ready: true, summary: expect.stringContaining("Ready: they have the app") });
+      expect(joining.sent).not.toContainEqual(invitation);
+    }
+    const waiting = fakeTestFlight({ testers });
+    await expect(addTester(waiting.client, { ...riley, dryRun: true })).resolves.toMatchObject({ state: "planned", ready: false });
+    expect(waiting.sent).toEqual([]);
+    const unlisted = fakeTestFlight({ hidden: true });
+    await expect(addTester(unlisted.client, riley)).resolves.toMatchObject({ confirmed: false, ready: false, summary: expect.stringContaining("no invitation was sent yet") });
+    const refused = fakeTestFlight({ testers, refuseInvite: refusal(409, "No build to test") });
+    await expect(addTester(refused.client, riley)).resolves.toMatchObject({ ready: false, summary: expect.stringContaining("the invitation wasn't confirmed. No build to test.") });
   });
 
   it("puts a tester Apple already has from another app into the group", async () => {
@@ -191,7 +221,7 @@ describe("the commands", () => {
   });
 
   it("take --flag=false as the flag left out", async () => {
-    const addTester = vi.fn(async () => ({ state: "done" as const, summary: "Added.", confirmed: true }));
+    const addTester = vi.fn(async () => ({ state: "done" as const, summary: "Added.", confirmed: true, ready: false }));
     const cli = createCli({ stdout: () => undefined, stderr: () => undefined }, { addTester });
     await expect(cli(["testflight", "add-tester", "--bundle-id=app.example", "--email=riley@example.com", "--group=Pals", "--dry-run=false"])).resolves.toBe(0);
     expect(addTester).toHaveBeenCalledWith(expect.objectContaining({ bundleId: "app.example", group: "Pals", dryRun: false }));
