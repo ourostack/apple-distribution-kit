@@ -139,6 +139,9 @@ describe("addTester", () => {
       const apple = fakeTestFlight({ testers, state });
       await expect(addTester(apple.client, riley)).resolves.toMatchObject({ state: "already", ready: true });
       expect(apple.sent).toEqual([]);
+      const joining = fakeTestFlight({ testers: { "riley@example.com": ["ELSEWHERE"] }, state });
+      await expect(addTester(joining.client, riley)).resolves.toMatchObject({ state: "done", ready: true, summary: expect.stringContaining("Ready: they have the app") });
+      expect(joining.sent).not.toContainEqual(invitation);
     }
     const waiting = fakeTestFlight({ testers });
     await expect(addTester(waiting.client, { ...riley, dryRun: true })).resolves.toMatchObject({ state: "planned", ready: false });
