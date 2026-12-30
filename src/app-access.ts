@@ -12,6 +12,11 @@ export interface AccessResult {
   confirmed: boolean;
 }
 
+/** `ready` is true only once Apple shows that the person has the app in TestFlight, not when they were only invited. */
+export interface TesterResult extends AccessResult {
+  ready: boolean;
+}
+
 /** A change that wasn't made: a value that is wrong, or one Apple refused. */
 export class AccessError extends Error {
   readonly code: "invalid_value" | "apple_refused";
@@ -82,8 +87,8 @@ export async function enableCapability(client: AppStoreConnectClient, input: Ena
   return done(isOn, `Turned on ${capability} for ${bundleId}${as}. ${after}`);
 }
 
-/** Adds a person to one of an app's TestFlight groups. Someone in the group already is left as they are. */
-export async function addTester(client: AppStoreConnectClient, input: AddTesterInput): Promise<AccessResult> {
+/** Adds a person to one of an app's TestFlight groups and sends Apple's invitation, again for someone who hasn't accepted it. */
+export async function addTester(client: AppStoreConnectClient, input: AddTesterInput): Promise<TesterResult> {
   const { bundleId, email } = input;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AccessError("invalid_value", `${email} is not an email address. Nothing was changed.`);
   const app = (await listAll(client, "/v1/apps", { "filter[bundleId]": bundleId, limit: "200" })).find((row) => attributes(row).bundleId === bundleId);
@@ -96,14 +101,31 @@ export async function addTester(client: AppStoreConnectClient, input: AddTesterI
   }
   const findTester = async (query: Record<string, string> = {}) =>
     (await listAll(client, "/v1/betaTesters", { "filter[email]": email, ...query, limit: "200" })).find((row) => same(attributes(row).email, email));
-  const isIn = async () => (await findTester({ "filter[betaGroups]": String(group.id) })) !== undefined;
+  const inGroup = () => findTester({ "filter[betaGroups]": String(group.id) });
   const internal = attributes(group).isInternalGroup === true;
   const where = `the ${internal ? "internal" : "external"} TestFlight group "${input.group}" of ${bundleId}`;
-  if (await isIn()) return { state: "already", summary: `${email} is already in ${where}. Nothing was changed.`, confirmed: true };
+  const invite = async (tester: Row) => {
+    try {
+      await change(client, "/v1/betaTesterInvitations", {
+        type: "betaTesterInvitations",
+        relationships: { betaTester: { data: { type: "betaTesters", id: tester.id } }, app: { data: { type: "apps", id: app.id } } }
+      });
+      return `Invite sent, not ready: ${ACCEPT}`;
+    } catch (error) {
+      return `Not ready: the invitation wasn't confirmed. ${sentence(error)} If the group has no build to test yet, run this again once it does.`;
+    }
+  };
+  const member = await inGroup();
+  if (member) {
+    const summary = `${email} is already in ${where}.`;
+    if (hasApp(member)) return { state: "already", summary: `${summary} Ready: they have the app in TestFlight. Nothing was changed.`, confirmed: true, ready: true };
+    if (input.dryRun) return { state: "planned", summary: `${summary} They haven't accepted yet. Would send Apple's invitation again. Nothing was changed.`, confirmed: true, ready: false };
+    return { state: "done", summary: `${summary} ${await invite(member)}`, confirmed: true, ready: false };
+  }
 
-  const after = "Apple emails them an invitation once the group has a build they can test.";
+  const after = `Would also send Apple's invitation: ${ACCEPT}`;
   const usersOnly = "Only people who are users of this App Store Connect account can join an internal group.";
-  if (input.dryRun) return { state: "planned", summary: `Would add ${email} to ${where}. ${after}${internal ? ` ${usersOnly}` : ""} Nothing was changed.`, confirmed: false };
+  if (input.dryRun) return { state: "planned", summary: `Would add ${email} to ${where}. ${after}${internal ? ` ${usersOnly}` : ""} Nothing was changed.`, confirmed: false, ready: false };
 
   try {
     await change(client, "/v1/betaTesters", {
@@ -120,8 +142,15 @@ export async function addTester(client: AppStoreConnectClient, input: AddTesterI
     if (internal && conflict(error)) throw new AccessError("apple_refused", `${sentence(error)} ${usersOnly}`, error);
     throw error;
   }
-  return done(isIn, `Added ${email} to ${where}. ${after}`);
+  let added: Row | undefined;
+  const result = await done(async () => (added = await inGroup()) !== undefined, `Added ${email} to ${where}.`);
+  if (!added) return { ...result, summary: `${result.summary} Not ready: no invitation was sent yet. Running it again sends it.`, ready: false };
+  const ready = hasApp(added);
+  return { ...result, summary: `${result.summary} ${ready ? "Ready: they have the app in TestFlight." : await invite(added)}`, ready };
 }
+
+const ACCEPT = "the app shows in their TestFlight only after they open Apple's email on their device and accept.";
+const hasApp = (tester: Row) => ["ACCEPTED", "INSTALLED"].includes(String(attributes(tester).state));
 
 /** Sends one change. When Apple's answer is lost, it may have gone through, and running it again is safe. */
 async function change(client: AppStoreConnectClient, path: string, data: unknown): Promise<void> {
@@ -147,7 +176,7 @@ export async function enableCapabilityFromConfig({ configPath, baseUrl, ...input
   return enableCapability(await clientFrom(configPath, baseUrl), input);
 }
 
-export async function addTesterFromConfig({ configPath, baseUrl, ...input }: AddTesterInput & ConfigInput): Promise<AccessResult> {
+export async function addTesterFromConfig({ configPath, baseUrl, ...input }: AddTesterInput & ConfigInput): Promise<TesterResult> {
   return addTester(await clientFrom(configPath, baseUrl), input);
 }
 

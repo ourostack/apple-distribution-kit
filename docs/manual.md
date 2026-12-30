@@ -210,7 +210,9 @@ apple-distribution-kit testflight add-tester \
 ```
 
 `--dry-run` reads the app and the group from Apple, says what would change and changes nothing. Run it again without
-`--dry-run` to add them. Someone already in the group is left alone. A wrong group name is refused with the names the
+`--dry-run` to add them and send Apple's invitation. A new app shows in their TestFlight only after they accept that
+email, so the result has `ready: false` until Apple shows they accepted or installed it. Run it again to check, which
+sends the invitation again if they haven't. A wrong group name is refused with the names the
 app has. Only users of the App Store Connect account can join an internal group. An external group takes people from outside it.
 
 ## Every green change reaches testers

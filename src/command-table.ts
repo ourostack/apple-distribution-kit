@@ -121,7 +121,7 @@ const declared = [
   }),
   defineCommand({
     name: "testflight add-tester",
-    summary: "Add a person to one of an app's TestFlight groups. Someone already in the group is left alone.",
+    summary: "Add a person to one of an app's TestFlight groups and send Apple's invitation, again if they haven't accepted. Says ready only once they have the app.",
     effect: "others",
     flags: {
       "bundle-id": flag("string", "The app's bundle id.", { required: true }),
