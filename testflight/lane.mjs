@@ -30,12 +30,12 @@ const call = (kind, text) => { tell(text); console.log(`::notice title=${kind}::
 
 /**
  * What failed in a run that sent nothing, or nothing if it got no answer: a job whose Mac never came has no steps, and one
- * made after that only passes it on, unless a fresh Mac then passed the phone.
+ * made after that only passes it on, unless a fresh Mac then passed the phone. A fresh Mac that failed the phone is an answer.
  */
 export function whatFailed(jobs) {
   const passedAgain = jobs.some(({ name, conclusion }) => conclusion === "success" && name.includes(", on a fresh runner"));
   const lost = !passedAgain && jobs.filter(({ conclusion, steps }) => conclusion === "cancelled" && !steps?.length).map((job) => job.completed_at).sort()[0];
-  return jobs.find(({ conclusion, steps, created_at }) => ["failure", "timed_out"].includes(conclusion) && steps?.length && !(lost && created_at >= lost))?.name;
+  return jobs.find(({ name, conclusion, steps, created_at }) => ["failure", "timed_out"].includes(conclusion) && steps?.length && (name.includes(", on a fresh runner") || !(lost && created_at >= lost)))?.name;
 }
 
 /**
@@ -93,6 +93,14 @@ export const getsEveryBuild = (groups) => {
   const names = groups.filter(({ attributes }) => attributes.hasAccessToAllBuilds).map(({ attributes }) => attributes.name);
   return names.length ? `Nothing was sent: Apple gives every build to ${names.join(" and ")}, so its testers would get this one before Ouro Feel has passed. In App Store Connect, make a group without automatic distribution, move the testers there and delete this one.` : undefined;
 };
+/**
+ * The number after every build Apple has or is being sent. A build shows up as an upload first, and its run can end before
+ * Apple lists it as a build. Exporting an app without sending it leaves an upload that waits forever, which counts for nothing.
+ */
+export const nextNumber = (builds, uploads) => Math.max(0, ...[
+  ...builds.map(({ attributes }) => attributes.version),
+  ...uploads.filter(({ attributes }) => attributes.state?.state !== "AWAITING_UPLOAD").map(({ attributes }) => attributes.cfBundleVersion)
+].map((number) => Number.parseInt(number, 10)).filter(Number.isFinite)) + 1;
 const entitlementsOf = ({ CODE_SIGN_ENTITLEMENTS: file, SRCROOT }) => (file ? join(SRCROOT, file) : "");
 
 async function apple() {
@@ -164,7 +172,8 @@ const does = {
   async number() {
     const { client, app } = await apple();
     const { data } = await client.get("/v1/builds", { "filter[app]": app, sort: "-uploadedDate", limit: "200", "fields[builds]": "version" });
-    console.log(Math.max(0, ...data.map(({ attributes }) => Number.parseInt(attributes.version, 10)).filter(Number.isFinite)) + 1);
+    const uploads = await client.get(`/v1/apps/${app}/buildUploads`, { sort: "-uploadedDate", limit: "200" });
+    console.log(nextNumber(data, uploads.data));
   },
   async "held-back"() {
     const { client, app } = await apple();

@@ -10,11 +10,12 @@ import { executeTestFlightRequests, type TestFlightRequest } from "../src/testfl
 const lane = fileURLToPath(new URL("../testflight/lane.mjs", import.meta.url));
 type Job = { name: string; conclusion: string | null; steps: object[]; created_at: string; completed_at: string | null };
 // Loaded by path, because it's plain JavaScript that the workflow runs as it is.
-const { choose, expand, getsEveryBuild, notesFor, whatFailed } = (await import(lane)) as {
+const { choose, expand, getsEveryBuild, nextNumber, notesFor, whatFailed } = (await import(lane)) as {
   choose: (input: { commits: string[]; out: Set<string>; passed: (sha: string) => boolean; changed: (a: string, b: string) => boolean; tries: (sha: string) => number }) => { sha?: string; why: string };
   expand: (text: string, settings: Record<string, string>) => string;
   notesFor: (build: string, locale: string, text: string) => TestFlightRequest;
   whatFailed: (jobs: Job[]) => string | undefined;
+  nextNumber: (builds: { attributes: { version: string } }[], uploads: { attributes: { cfBundleVersion: string; state: { state: string } } }[]) => number;
   getsEveryBuild: (groups: { attributes: { name: string; hasAccessToAllBuilds?: boolean | null } }[]) => string | undefined;
 };
 const pick = (more: Partial<Parameters<typeof choose>[0]> = {}) => choose({ commits: ["c", "b", "a"], out: new Set(["a"]), passed: () => true, changed: () => true, tries: () => 0, ...more });
@@ -93,6 +94,8 @@ describe("the TestFlight workflow sends each green change of the app once", { ti
     expect(whatFailed(noMac)).toBeUndefined();
     expect(whatFailed([picked, job("Build it and send it to Apple", "cancelled", 9)])).toBeUndefined();
     // Once a fresh Mac passed that phone, the upload's own failure is what stopped the build.
+    // A fresh Mac that failed the phone answers for it, also when it's the build that got no Mac.
+    expect(whatFailed([...noMac.filter(({ conclusion }) => conclusion !== "failure"), job("Ouro Feel / iPhone Duo, on a fresh runner at b", "failure", 9, "10:31", "10:50")])).toBe("Ouro Feel / iPhone Duo, on a fresh runner at b");
     expect(whatFailed([...noMac.filter(({ conclusion }) => conclusion !== "failure"), job("Ouro Feel / iPhone Duo, on a fresh runner at b", "success", 9, "10:31", "10:50"), job("Build it and send it to Apple", "failure", 9, "10:51", "11:00")])).toBe("Build it and send it to Apple");
   });
 
@@ -128,9 +131,23 @@ describe("the TestFlight workflow sends each green change of the app once", { ti
     // The build starts beside Ouro Feel, and testers wait for both.
     expect(workflow).toContain("needs: pick\n    if: ${{ !cancelled() && (!inputs.send || needs.pick.outputs.sha != '') }}");
     expect(workflow).toMatch(/needs: \[pick, felt, build\]\n.*\n    if: always\(\) && needs\.felt\.outputs\.passed == 'true' && needs\.build\.result == 'success'/);
+    expect(workflow).toContain('run: sh "$TESTED_PACKAGES" check "$RUNNER_TEMP/built.xcworkspace"');
+    const ship = await readFile(new URL("../testflight/ship.sh", import.meta.url), "utf8");
+    expect(ship.indexOf("held-back")).toBeGreaterThan(0);
+    expect(ship.indexOf("held-back")).toBeLessThan(ship.indexOf("--feel-later"));
     expect(workflow.match(/lane\.mjs out /g)).toHaveLength(1);
   });
 
+  it("never gives two builds one number", () => {
+    const build = (version: string) => ({ attributes: { version } });
+    const upload = (cfBundleVersion: string, state: string) => ({ attributes: { cfBundleVersion, state: { state } } });
+    expect(nextNumber([], [])).toBe(1);
+    expect(nextNumber([build("19"), build("18")], [upload("19", "COMPLETE")])).toBe(20);
+    // One whose tests failed, before Apple lists it as a build.
+    expect(nextNumber([build("19")], [upload("20", "PROCESSING")])).toBe(21);
+    // Signed and never sent.
+    expect(nextNumber([build("19")], [upload("20", "AWAITING_UPLOAD")])).toBe(20);
+  });
   it("gives no tester a build Ouro Feel hasn't passed", async () => {
     const group = (name: string, hasAccessToAllBuilds?: boolean | null) => ({ attributes: { name, hasAccessToAllBuilds } });
     expect(getsEveryBuild([group("Internal", false), group("Outside", null)])).toBeUndefined();
