@@ -29,10 +29,11 @@ const call = (kind, text) => { tell(text); console.log(`::notice title=${kind}::
 
 /**
  * What failed in a run that sent nothing, or nothing if it got no answer: a job whose Mac never came has no steps, and one
- * made after that only passes it on.
+ * made after that only passes it on, unless a fresh Mac then passed the phone.
  */
 export function whatFailed(jobs) {
-  const lost = jobs.filter(({ conclusion, steps }) => conclusion === "cancelled" && !steps?.length).map((job) => job.completed_at).sort()[0];
+  const passedAgain = jobs.some(({ name, conclusion }) => conclusion === "success" && name.includes(", on a fresh runner"));
+  const lost = !passedAgain && jobs.filter(({ conclusion, steps }) => conclusion === "cancelled" && !steps?.length).map((job) => job.completed_at).sort()[0];
   return jobs.find(({ conclusion, steps, created_at }) => ["failure", "timed_out"].includes(conclusion) && steps?.length && !(lost && created_at >= lost))?.name;
 }
 
