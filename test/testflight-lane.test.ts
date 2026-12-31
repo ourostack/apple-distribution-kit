@@ -93,9 +93,9 @@ describe("the TestFlight workflow sends each green change of the app once", { ti
     // The job after the phone that never came only passes that on.
     expect(whatFailed(noMac)).toBeUndefined();
     expect(whatFailed([picked, job("Build it and send it to Apple", "cancelled", 9)])).toBeUndefined();
-    // Once a fresh Mac passed that phone, the upload's own failure is what stopped the build.
     // A fresh Mac that failed the phone answers for it, also when it's the build that got no Mac.
     expect(whatFailed([...noMac.filter(({ conclusion }) => conclusion !== "failure"), job("Ouro Feel / iPhone Duo, on a fresh runner at b", "failure", 9, "10:31", "10:50")])).toBe("Ouro Feel / iPhone Duo, on a fresh runner at b");
+    // Once a fresh Mac passed that phone, the upload's own failure is what stopped the build.
     expect(whatFailed([...noMac.filter(({ conclusion }) => conclusion !== "failure"), job("Ouro Feel / iPhone Duo, on a fresh runner at b", "success", 9, "10:31", "10:50"), job("Build it and send it to Apple", "failure", 9, "10:51", "11:00")])).toBe("Build it and send it to Apple");
   });
 
