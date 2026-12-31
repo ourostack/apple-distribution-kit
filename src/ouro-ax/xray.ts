@@ -9,8 +9,8 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import nodePath, { basename, isAbsolute, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { CLAIM_SET, claimSetText, type Claim, type ClaimSurface, isChecksReport, type ChecksReport, isReservedPersonOnly, type UiEntry, devCommandIn, devCommandsIn, sourceCheckoutTexts, checkFailureCopyAllow, vagueFailureIn, vagueFailuresIn, type FailureCopyAllow, isGenericAudience, isOutcome, OUTCOME_STATES, validateOutcome, hasAnsi, stripAnsi, isWait, validateWait, checkWorkEvent, quietPipes, runCli, defineCli, defineCommand, parse, type FlagSpec, type Input, defineExitCodes, AxError, isAxError, shellWord as typedWord } from "./xray.kit.mts";
+import { fileURLToPath } from "node:url";
+import { CLAIM_SET, claimSetText, type Claim, type ClaimSurface, isChecksReport, type ChecksReport, isReservedPersonOnly, type UiEntry, devCommandIn, devCommandsIn, sourceCheckoutTexts, checkFailureCopyAllow, vagueFailureIn, vagueFailuresIn, wordsForPersonIn, wordsForPersonsIn, type FailureCopyAllow, isGenericAudience, isOutcome, OUTCOME_STATES, validateOutcome, hasAnsi, stripAnsi, isWait, validateWait, checkWorkEvent, quietPipes, runCli, defineCli, defineCommand, parse, type FlagSpec, type Input, defineExitCodes, AxError, isAxError, shellWord as typedWord } from "./xray.kit.mts";
 import { isGateSource } from "./xray.kit.mts";
 
 /**
@@ -1773,6 +1773,29 @@ async function checkCli(ctx: Context) {
     if (!found.size && !allowed.size) rec.add("copy.precise-failure", `all ${calls.length} calls`, "pass", "every failure in help, errors, refusals, outcomes and findings says what happened");
   }
 
+  // No message hands the agent a ready-made sentence for the person: read where copy.precise-failure reads.
+  {
+    const found = new Map<string, string>();
+    const allowed = new Map<string, string>();
+    for (const c of calls) {
+      const isHelp = c.args[0] === "help" || c.args.includes("--help");
+      const j = parseJson(c.stdout);
+      const say = (where: string, match: string, text: string, entry: FailureCopyAllow | null) => {
+        if (entry) allowed.set(entry.match, entry.reason);
+        else if (!found.has(text)) found.set(text, `\`${clip(c.shown, 80)}\` ${where}: ${JSON.stringify(clip(match, 120))} hands the agent words to repeat; give it what happened and what it can do next`);
+      };
+      if (j.ok) for (const f of wordsForPersonsIn(j.value, { messagesOnly: !isHelp, allow: ctx.allow })) say(f.where, f.match, f.text, f.allowed);
+      const text = [c.stderr, ...(!j.ok && (isHelp || c.code !== 0) ? [c.stdout] : [])];
+      for (const said of text) {
+        const match = wordsForPersonIn(said);
+        if (match) say("prints", match, match, ctx.allow.find((e) => said.includes(e.match)) ?? null);
+      }
+    }
+    for (const [text, note] of found) rec.add("copy.agents-own-words", clip(text, 60), "fail", note);
+    for (const [match, reason] of allowed) rec.add("copy.agents-own-words", clip(match, 60), "pass", `allowed: ${reason}`);
+    if (!found.size && !allowed.size) rec.add("copy.agents-own-words", `all ${calls.length} calls`, "pass", "no help, error, refusal, outcome or finding hands the agent a sentence to repeat to the person");
+  }
+
   // Across every call.
   const traced = calls.filter((c) => hasStack(c.stdout) || hasStack(c.stderr));
   if (traced.length) for (const c of traced) rec.add("cli.no-stack-trace", c.shown, "fail", clip(traceOf(`${c.stderr}\n${c.stdout}`), 600));
@@ -2604,9 +2627,9 @@ async function main(argv: readonly string[], io: Io = { stdout: process.stdout, 
   return runCli(tool, argv, io);
 }
 
-// Run as a program (`node xray.ts ...`); the tests import it instead.
+// Run as a program (`node xray.ts ...`), from a linked folder too; the tests import it instead.
 /* node:coverage disable */
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href && fileURLToPath(import.meta.url)) {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   quietPipes(process);
   process.exitCode = await main(process.argv.slice(2));
 }
