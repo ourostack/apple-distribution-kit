@@ -3,14 +3,15 @@
 //   felt <commit>                     whether Ouro Feel passed on the commit in this run, in the step's outputs
 //   settings <settings> <bundle id>   the app's version, team and entitlements file, from xcodebuild's settings
 //   number                            the next build number
+//   held-back                         stops when a TestFlight group gets every build, which would be before Ouro Feel has passed
 //   entitlements <settings> <folder>  puts back what an unsigned archive lost
-//   out <build>                       waits for Apple, gives the build to the app's internal testers, and marks its commit
+//   out <build>                       once Ouro Feel has passed on the commit, waits for Apple, gives the build to the app's internal testers, and marks its commit
 //   ended                             says on the commit why a try didn't get out: something failed, or it got no answer
 //   tags                              adds to this clone the testflight/ tags GitHub refused, for app-store/action.yml
 // Each try leaves a "TestFlight" status on its commit, and a build that's out leaves the tag testflight/<build> too.
 // GitHub can refuse the tag on a commit behind main, so the status is what counts.
 // A run that sent nothing says which kind it was in a notice's title. ourostack/.github's tools/waiting/waiting.mjs has the words.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -87,6 +88,11 @@ export const notesFor = (build, locale, text) => ({
   method: "POST", path: "/v1/betaBuildLocalizations",
   body: { data: { type: "betaBuildLocalizations", attributes: { locale, whatsNew: text.trim().slice(0, 4000) }, relationships: { build: { data: { type: "builds", id: build } } } } }
 });
+/** Why a build can't go to Apple before Ouro Feel has passed on it: these groups would get it from Apple at once. */
+export const getsEveryBuild = (groups) => {
+  const names = groups.filter(({ attributes }) => attributes.hasAccessToAllBuilds).map(({ attributes }) => attributes.name);
+  return names.length ? `Nothing was sent: Apple gives every build to ${names.join(" and ")}, so its testers would get this one before Ouro Feel has passed. In App Store Connect, make a group without automatic distribution, move the testers there and delete this one.` : undefined;
+};
 const entitlementsOf = ({ CODE_SIGN_ENTITLEMENTS: file, SRCROOT }) => (file ? join(SRCROOT, file) : "");
 
 async function apple() {
@@ -160,6 +166,11 @@ const does = {
     const { data } = await client.get("/v1/builds", { "filter[app]": app, sort: "-uploadedDate", limit: "200", "fields[builds]": "version" });
     console.log(Math.max(0, ...data.map(({ attributes }) => Number.parseInt(attributes.version, 10)).filter(Number.isFinite)) + 1);
   },
+  async "held-back"() {
+    const { client, app } = await apple();
+    const why = getsEveryBuild((await client.get("/v1/betaGroups", { "filter[app]": app, limit: "200" })).data);
+    if (why) throw new Error(why);
+  },
   entitlements(file, folder) {
     const targets = JSON.parse(readFileSync(file, "utf8")).map(({ buildSettings }) => buildSettings);
     // The ones inside an app are signed before it.
@@ -175,6 +186,13 @@ const does = {
     }
   },
   async out(build) {
+    // Apple has the build already, and this is what keeps it from people.
+    const { missingFeelRun } = await import("../dist/feel-run.js");
+    const why = await missingFeelRun(async ([command, ...args]) => {
+      const { status, stdout, stderr } = spawnSync(command, args, { encoding: "utf8", maxBuffer: 1e8 });
+      return { exitCode: status ?? 1, stdout: stdout ?? "", stderr: stderr ?? "" };
+    }, undefined, (text) => console.log(`::warning::${text}`));
+    if (why) throw new Error(`${why} Nobody was given build ${build}.`);
     const { client, app } = await apple();
     const { giveToTesters } = await import("../dist/app-store-release.js");
     const id = await until("Apple to process the build", async () => {

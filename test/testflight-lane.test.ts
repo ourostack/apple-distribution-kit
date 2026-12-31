@@ -10,11 +10,12 @@ import { executeTestFlightRequests, type TestFlightRequest } from "../src/testfl
 const lane = fileURLToPath(new URL("../testflight/lane.mjs", import.meta.url));
 type Job = { name: string; conclusion: string | null; steps: object[]; created_at: string; completed_at: string | null };
 // Loaded by path, because it's plain JavaScript that the workflow runs as it is.
-const { choose, expand, notesFor, whatFailed } = (await import(lane)) as {
+const { choose, expand, getsEveryBuild, notesFor, whatFailed } = (await import(lane)) as {
   choose: (input: { commits: string[]; out: Set<string>; passed: (sha: string) => boolean; changed: (a: string, b: string) => boolean; tries: (sha: string) => number }) => { sha?: string; why: string };
   expand: (text: string, settings: Record<string, string>) => string;
   notesFor: (build: string, locale: string, text: string) => TestFlightRequest;
   whatFailed: (jobs: Job[]) => string | undefined;
+  getsEveryBuild: (groups: { attributes: { name: string; hasAccessToAllBuilds?: boolean | null } }[]) => string | undefined;
 };
 const pick = (more: Partial<Parameters<typeof choose>[0]> = {}) => choose({ commits: ["c", "b", "a"], out: new Set(["a"]), passed: () => true, changed: () => true, tries: () => 0, ...more });
 
@@ -87,12 +88,12 @@ describe("the TestFlight workflow sends each green change of the app once", { ti
 
   it("tells a try that failed from one that got no Mac", () => {
     expect(whatFailed([picked, job("Ouro Feel / iPhone Duo", "failure", 9)])).toBe("Ouro Feel / iPhone Duo");
-    expect(whatFailed([picked, job("Send it to testers", "timed_out", 9)])).toBe("Send it to testers");
+    expect(whatFailed([picked, job("Build it and send it to Apple", "timed_out", 9)])).toBe("Build it and send it to Apple");
     // The job after the phone that never came only passes that on.
     expect(whatFailed(noMac)).toBeUndefined();
-    expect(whatFailed([picked, job("Send it to testers", "cancelled", 9)])).toBeUndefined();
+    expect(whatFailed([picked, job("Build it and send it to Apple", "cancelled", 9)])).toBeUndefined();
     // Once a fresh Mac passed that phone, the upload's own failure is what stopped the build.
-    expect(whatFailed([...noMac.filter(({ conclusion }) => conclusion !== "failure"), job("Ouro Feel / iPhone Duo, on a fresh runner at b", "success", 9, "10:31", "10:50"), job("Send it to testers", "failure", 9, "10:51", "11:00")])).toBe("Send it to testers");
+    expect(whatFailed([...noMac.filter(({ conclusion }) => conclusion !== "failure"), job("Ouro Feel / iPhone Duo, on a fresh runner at b", "success", 9, "10:31", "10:50"), job("Build it and send it to Apple", "failure", 9, "10:51", "11:00")])).toBe("Build it and send it to Apple");
   });
 
   it("says on the commit why a try didn't go out", async () => {
@@ -104,7 +105,7 @@ describe("the TestFlight workflow sends each green change of the app once", { ti
     expect(lost.asked).toContain("state=error -f description=Not sent: no Mac came, or it was stopped");
     expect(lost.said).toContain(`::notice title=No answer::${lost.second} wasn't sent`);
     // The build went out before a later step failed.
-    const out = await runPick({ statuses: [{ context: "TestFlight", state: "success" }, ...pending], jobs: [picked, job("Send it to testers", "failure", 9)] }, { step: "ended" });
+    const out = await runPick({ statuses: [{ context: "TestFlight", state: "success" }, ...pending], jobs: [picked, job("Build it and send it to Apple", "failure", 9)] }, { step: "ended" });
     expect(out.asked).not.toContain("--silent");
   });
 
@@ -124,9 +125,27 @@ describe("the TestFlight workflow sends each green change of the app once", { ti
     const workflow = await readFile(new URL("../.github/workflows/testflight.yml", import.meta.url), "utf8");
     expect(workflow).toContain('SAID: "${{ needs.feel.outputs.passed }}"');
     expect(workflow).toContain('outputs: { passed: "${{ steps.felt.outputs.passed }}" }');
-    expect(workflow).toContain("needs: [pick, felt]\n    if: ${{ always() && (needs.felt.outputs.passed == 'true' || (!inputs.send && !cancelled())) }}");
+    // The build starts beside Ouro Feel, and testers wait for both.
+    expect(workflow).toContain("needs: pick\n    if: ${{ !cancelled() && (!inputs.send || needs.pick.outputs.sha != '') }}");
+    expect(workflow).toMatch(/needs: \[pick, felt, build\]\n.*\n    if: always\(\) && needs\.felt\.outputs\.passed == 'true' && needs\.build\.result == 'success'/);
+    expect(workflow.match(/lane\.mjs out /g)).toHaveLength(1);
   });
 
+  it("gives no tester a build Ouro Feel hasn't passed", async () => {
+    const group = (name: string, hasAccessToAllBuilds?: boolean | null) => ({ attributes: { name, hasAccessToAllBuilds } });
+    expect(getsEveryBuild([group("Internal", false), group("Outside", null)])).toBeUndefined();
+    expect(getsEveryBuild([group("Internal", false), group("Everyone", true)])).toContain("every build to Everyone,");
+    // Asked again on the way out, so nothing but the workflow's own order has to hold.
+    const folder = await mkdtemp(join(tmpdir(), "adk-out-"));
+    const env = { ...process.env, PATH: `${join(folder, ".git/bin")}:${process.env.PATH}` };
+    const run = (command: string, ...args: string[]) => new Promise<string>((done) => execFile(command, args, { cwd: folder, env }, (_error, stdout, stderr) => done(stdout + stderr)));
+    await run("git", "init", "-q");
+    await run("git", "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "app");
+    await mkdir(join(folder, ".git/bin"));
+    await writeFile(join(folder, ".git/bin/gh"), "#!/bin/sh\n");
+    await chmod(join(folder, ".git/bin/gh"), 0o755);
+    expect(await run("node", lane, "out", "9")).toMatch(/Ouro Feel has not run on an iPhone Duo at .*Nobody was given build 9\./);
+  });
   it("sends nothing while the app's repository says builds are held", async () => {
     expect(await runPick({}, { event: "workflow_dispatch", held: true })).toMatchObject({ sha: "", said: expect.stringContaining("distribution/testflight-held.txt holds them") });
   });

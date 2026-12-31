@@ -9,6 +9,8 @@
 
 ## Unreleased
 
+- A release through the shared TestFlight workflow waits for a Mac once. It builds, signs and uploads the app while Ouro Feel tests the same commit, and a Linux job gives the build to testers once both have passed. Before, the build waited for a second Mac after Ouro Feel. When Ouro Feel fails, the build stays with Apple and nobody gets it. The workflow sends nothing while the app has a TestFlight group with automatic distribution, and gives out nothing when the build's package versions aren't the ones Ouro Feel tested.
+- `xcode run --kind altool-upload --platform ios --feel-later` uploads an iPhone build while Ouro Feel still runs, for a workflow that gives the build to nobody until it has passed.
 - The shared TestFlight workflow sends a build when GitHub never gave its phone a Mac and Ouro Feel then passed on a fresh one. Before, the build was dropped although it had passed.
 - The shared TestFlight workflow says what's new in each build. A pull request that changes what people see adds a one-line note to `whats-new/`, and What to Test lists the ones added since the last build testers got. `ourostack/apple-distribution-kit/testflight` checks that a pull request has its note. Before, every build carried the same `distribution/what-to-test.txt`, so testers couldn't tell what had changed. See the manual, "Tell testers what's new".
 - `apple-distribution-kit update` brings an installed kit to the newest version, and any command says on stderr when the kit is behind. Before, the plugin's skills updated themselves and the command didn't, so skills named commands that weren't there. See the README, "Keep it current".
