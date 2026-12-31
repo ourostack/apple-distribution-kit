@@ -72,16 +72,19 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}", SAID: "${{ needs.feel.outputs.passed }}" }
         run: node .adk/testflight/lane.mjs felt "${{ needs.pick.outputs.sha }}"
 
-  publish:
-    name: ${{ inputs.send && 'Send it to testers' || 'Sign it, and send nothing' }}
-    needs: [pick, felt]
-    if: ${{ always() && (needs.felt.outputs.passed == 'true' || (!inputs.send && !cancelled())) }}
+  # Beside Ouro Feel, on a Mac of its own, so a release waits for a Mac once (#1097). Apple then has the build and nobody
+  # else does: `testers` gives it out once Ouro Feel has passed. A TestFlight group that gets every build would have it
+  # at once, so ship.sh sends nothing while there is one.
+  build:
+    name: ${{ inputs.send && 'Build it and send it to Apple' || 'Sign it, and send nothing' }}
+    needs: pick
+    if: ${{ !cancelled() && (!inputs.send || needs.pick.outputs.sha != '') }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 110
-    permissions: { contents: write, actions: read, checks: read, statuses: write }
+    permissions: { contents: read }
+    outputs: { build: "${{ steps.ship.outputs.build }}" }
     env:
       LC_ALL: en_US.UTF-8
-      GH_TOKEN: ${{ github.token }}
       BUNDLE_ID: ${{ inputs.bundle-id }}
       PROJECT: ${{ inputs.project }}
       SCHEME: ${{ inputs.scheme }}
@@ -91,9 +94,11 @@ jobs:
       - uses: actions/checkout@v5
         with: { ref: "${{ needs.pick.outputs.sha }}", persist-credentials: false }
       - *lane
-      - uses: actions/setup-node@v5
+      - &node
+        uses: actions/setup-node@v5
         with: { node-version: 22 }
-      - name: Build the kit
+      - &kit
+        name: Build the kit
         working-directory: .adk
         run: npm ci --loglevel=error
       - uses: actions/checkout@v5
@@ -106,16 +111,13 @@ jobs:
         if: inputs.prepare != ''
         env: { PREPARE: "${{ inputs.prepare }}" }
         run: bash -eo pipefail -c "$PREPARE"
-      - name: The package versions Ouro Feel tested
-        if: inputs.send
-        uses: ourostack/ouro-ui-apple/.github/actions/tested-packages@main
-        with: { name: "${{ inputs.name }}" }
-      - name: Write the App Store Connect key
+      - &key
+        name: Write the App Store Connect key
         id: key
         env: { ID: "${{ secrets.key-id }}", ISSUER: "${{ secrets.issuer-id }}", KEY: "${{ secrets.key-base64 }}" }
         run: |
           [ -n "$ID" ] && [ -n "$ISSUER" ] && [ -n "$KEY" ] || { echo "::error::The App Store Connect key's secrets are empty in this repository."; exit 1; }
-          umask 077; mkdir -p "$RUNNER_TEMP/asc"; printf %s "$KEY" | base64 -D > "$RUNNER_TEMP/asc/key.p8"
+          umask 077; mkdir -p "$RUNNER_TEMP/asc"; printf %s "$KEY" | base64 --decode > "$RUNNER_TEMP/asc/key.p8"
           jq -n --arg id "$ID" --arg issuer "$ISSUER" --arg key "$RUNNER_TEMP/asc/key.p8" '{keyId: $id, issuerId: $issuer, privateKeyPath: $key}' > "$RUNNER_TEMP/asc/config.json"
           echo "APPLE_DISTRIBUTION_KIT_CONFIG=$RUNNER_TEMP/asc/config.json" >> "$GITHUB_ENV"
       - name: Note which certificates exist
@@ -123,19 +125,47 @@ jobs:
       - name: Build and sign it, and send it to Apple
         id: ship
         run: .adk/testflight/ship.sh
-      - name: Give it to testers, and read that back from Apple
+      - name: Keep the list of package versions it was built with
         if: inputs.send
-        env: { WHAT_TO_TEST: "${{ needs.pick.outputs.what-to-test }}" }
-        run: node .adk/testflight/lane.mjs out "${{ steps.ship.outputs.build }}"
+        uses: actions/upload-artifact@v4
+        with: { name: "built-packages-${{ inputs.name }}", path: "${{ runner.temp }}/built-packages/Package.resolved", retention-days: 7, overwrite: true }
       # Apple mails the account holder whenever a certificate is revoked, so a release must make none.
       - name: Signing made no certificate
         if: always() && steps.key.outcome == 'success'
         run: node .adk/dist/cli.js signing revoke-api-certificates --why "$KIT_WHY" --best-effort --baseline "$RUNNER_TEMP/certificates.json" | tee "$RUNNER_TEMP/revoke.txt" && grep -q "Nothing to revoke" "$RUNNER_TEMP/revoke.txt"
 
+  testers:
+    name: Give it to testers
+    needs: [pick, felt, build]
+    # always(), because the phone GitHub gave no Mac may still count against the run. A build that was stopped isn't a success.
+    if: always() && needs.felt.outputs.passed == 'true' && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    permissions: { contents: write, actions: read, checks: read, statuses: write }
+    env: { GH_TOKEN: "${{ github.token }}", BUNDLE_ID: "${{ inputs.bundle-id }}" }
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: "${{ needs.pick.outputs.sha }}", persist-credentials: false }
+      - *lane
+      # Both resolved their packages by themselves, so an app that asks for a range could have got a newer one in the build.
+      - name: The package versions Ouro Feel tested
+        uses: ourostack/ouro-ui-apple/.github/actions/tested-packages@main
+        with: { name: "${{ inputs.name }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: "built-packages-${{ inputs.name }}", path: "${{ runner.temp }}/built.xcworkspace/xcshareddata/swiftpm" }
+      - name: The build has the versions Ouro Feel tested
+        run: sh "$TESTED_PACKAGES" check "$RUNNER_TEMP/built.xcworkspace"
+      - *node
+      - *kit
+      - *key
+      - name: Give it to testers, and read that back from Apple
+        env: { WHAT_TO_TEST: "${{ needs.pick.outputs.what-to-test }}" }
+        run: node .adk/testflight/lane.mjs out "${{ needs.build.outputs.build }}"
+
   after:
     name: Say why it didn't go out
-    needs: [pick, felt, publish]
-    if: always() && needs.pick.outputs.sha != '' && needs.publish.result != 'success'
+    needs: [pick, felt, build, testers]
+    if: always() && needs.pick.outputs.sha != '' && needs.testers.result != 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { contents: read, actions: read, statuses: write }

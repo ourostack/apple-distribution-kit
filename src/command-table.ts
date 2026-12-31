@@ -160,6 +160,7 @@ const declared = [
       username: flag("string", "The Apple ID for altool."),
       password: flag("string", "The app-specific password for altool."),
       "no-wait": flag("boolean", "Return once the package is delivered, without waiting for processing."),
+      "feel-later": flag("boolean", "Upload an iPhone build while Ouro Feel still runs. Only for a caller that gives the build to nobody until it has passed."),
     },
   }),
   defineCommand({

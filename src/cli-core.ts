@@ -32,7 +32,7 @@ import {
 } from "./xcode-runner.js";
 import { AccessError, addTesterFromConfig, enableCapabilityFromConfig } from "./app-access.js";
 import type { Capability } from "./capabilities.js";
-import { missingFeelRun } from "./feel-run.js";
+import { exactCommit, missingFeelRun } from "./feel-run.js";
 import { missingPermissions } from "./signed-app.js";
 import { type UpdateError, updateKit } from "./update.js";
 
@@ -687,7 +687,8 @@ async function xcodeRunCommand(
       }
     }
     if (modeValue === "apply" && commandInput.kind === "altool-upload" && commandInput.platform === "ios") {
-      const why = await missingFeelRun(execute, undefined, (text) => io.stderr(`Warning: ${text}\n`));
+      const commit = args.includes("--feel-later") ? await exactCommit(execute) : undefined;
+      const why = commit ? ("why" in commit ? commit.why : undefined) : await missingFeelRun(execute, undefined, (text) => io.stderr(`Warning: ${text}\n`));
       if (why) return fail(io, json, EXIT.invalid, { code: "feel_not_run", message: `${why} Nothing was sent.` });
     }
     const result = await runXcodeCommand({ command, mode: modeValue, execute });
@@ -889,6 +890,9 @@ function xcodeAltoolInput(kind: "altool-validate" | "altool-upload", args: strin
   const providerPublicId = optionValue(args, "--provider-public-id");
   if (args.includes("--no-wait") && kind !== "altool-upload") {
     return { error: "xcode run --no-wait applies only to --kind altool-upload" };
+  }
+  if (args.includes("--feel-later") && (kind !== "altool-upload" || platform !== "ios")) {
+    return { error: "xcode run --feel-later applies only to --kind altool-upload --platform ios" };
   }
   const noWait = args.includes("--no-wait") ? { wait: false } : {};
   const apiKey = optionValue(args, "--api-key");

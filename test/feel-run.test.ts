@@ -70,10 +70,10 @@ describe("an iPhone build goes up only after Ouro Feel passed on its commit", ()
   });
 
   it("sends nothing to Apple without one, and asks only of iPhone uploads", async () => {
-    const upload = async (mac: ReturnType<typeof machine>, kind: string, platform: string) => {
+    const upload = async (mac: ReturnType<typeof machine>, kind: string, platform: string, ...more: string[]) => {
       const out: string[] = [];
       const cli = createCli({ stdout: (s) => out.push(s), stderr: (s) => out.push(s) }, { executeXcodeCommand: mac.execute });
-      const code = await cli(["--json", "xcode", "run", "--kind", kind, "--mode", "apply", "--package-path", platform === "ios" ? "A.ipa" : "A.pkg", "--platform", platform, "--api-key", "KEY", "--api-issuer", "issuer", "--why", "a test"]);
+      const code = await cli(["--json", "xcode", "run", "--kind", kind, "--mode", "apply", "--package-path", platform === "ios" ? "A.ipa" : "A.pkg", "--platform", platform, "--api-key", "KEY", "--api-issuer", "issuer", "--why", "a test", ...more]);
       return { code, said: out.join(""), sent: mac.ran.some((argv) => argv[0] === "xcrun") };
     };
     const refused = await upload(machine([]), "altool-upload", "ios");
@@ -84,5 +84,9 @@ describe("an iPhone build goes up only after Ouro Feel passed on its commit", ()
     expect(retried).toMatchObject({ code: 0, sent: true, said: expect.stringContaining("Warning: Ouro Feel failed") });
     expect(await upload(machine([]), "altool-validate", "ios")).toMatchObject({ sent: true });
     expect(await upload(machine([]), "altool-upload", "macos")).toMatchObject({ sent: true });
+    // The TestFlight workflow uploads beside Ouro Feel, and asks before it gives the build to anyone.
+    expect(await upload(machine([]), "altool-upload", "ios", "--feel-later")).toMatchObject({ code: 0, sent: true });
+    expect(await upload(machine([], { dirty: " M App.swift\n" }), "altool-upload", "ios", "--feel-later")).toMatchObject({ sent: false, said: expect.stringContaining("not in a commit") });
+    expect(await upload(machine([]), "altool-upload", "macos", "--feel-later")).toMatchObject({ code: 2, sent: false });
   });
 });

@@ -1,5 +1,17 @@
 import type { RawCommandResult } from "./xcode-runner.js";
 
+type Execute = (argv: string[]) => Promise<RawCommandResult>;
+
+/** The commit this checkout is exactly, or why no Ouro Feel run could cover what is built from it. */
+export async function exactCommit(execute: Execute): Promise<{ sha: string } | { why: string }> {
+  const head = await execute(["git", "rev-parse", "HEAD"]);
+  if (head.exitCode !== 0) return { why: "Run this in the app's checkout, so its commit can be read." };
+  const changed = await execute(["git", "status", "--porcelain", "--untracked-files=no"]);
+  const files = changed.stdout.split("\n").filter(Boolean).map((line) => line.slice(3));
+  if (files.length) return { why: `This checkout has changes that are not in a commit, so no Ouro Feel run covers what would be sent: ${files.join(", ")}.` };
+  return { sha: head.stdout.trim() };
+}
+
 /**
  * Why the iPhone app in this checkout can't go to TestFlight yet: Ouro Feel has not passed on its exact commit, on an
  * iPhone Duo folded shut and every other phone it ran on. Undefined when it has. It reads the job names of
@@ -8,13 +20,10 @@ import type { RawCommandResult } from "./xcode-runner.js";
  * Each phone goes by its newest result, whichever run it's from. `warn` is told of a failure that a newer pass overtook,
  * because a check that fails and then passes can be a fault that comes and goes.
  */
-export async function missingFeelRun(execute: (argv: string[]) => Promise<RawCommandResult>, run = process.env.GITHUB_RUN_ID, warn: (text: string) => void = () => {}): Promise<string | undefined> {
-  const head = await execute(["git", "rev-parse", "HEAD"]);
-  if (head.exitCode !== 0) return "Run this in the app's checkout, so its commit can be read.";
-  const sha = head.stdout.trim();
-  const changed = await execute(["git", "status", "--porcelain", "--untracked-files=no"]);
-  const files = changed.stdout.split("\n").filter(Boolean).map((line) => line.slice(3));
-  if (files.length) return `This checkout has changes that are not in a commit, so no Ouro Feel run covers what would be sent: ${files.join(", ")}.`;
+export async function missingFeelRun(execute: Execute, run = process.env.GITHUB_RUN_ID, warn: (text: string) => void = () => {}): Promise<string | undefined> {
+  const commit = await exactCommit(execute);
+  if ("why" in commit) return commit.why;
+  const { sha } = commit;
   const read = (path: string, list: string) => execute(["gh", "api", "--paginate", `repos/{owner}/{repo}/${path}?per_page=100`, "--jq", `.${list}[] | {name, conclusion, completed_at} | tojson`]);
   const answers = [await read(`commits/${sha}/check-runs`, "check_runs"), ...(run ? [await read(`actions/runs/${run}/jobs`, "jobs")] : [])];
   if (answers.some(({ exitCode }) => exitCode !== 0)) return `GitHub did not say what ran on ${sha}. Give gh a token that can read this repository's checks and runs (GH_TOKEN in Actions, with checks: read and actions: read).`;

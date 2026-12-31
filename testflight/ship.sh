@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The build step of .github/workflows/testflight.yml, run in the app's checkout: archives the app, signs it for the App
 # Store, and with SEND=true uploads it. Says its build number in the step's outputs.
+# Ouro Feel tests the same commit meanwhile, so an upload is with Apple and with nobody else: lane.mjs out hands it on.
 # Apple signs with its cloud-managed certificate, through the App Store Connect key, so nothing is created.
 set -euo pipefail
 kit="$(cd "$(dirname "$0")/.." && pwd)"
@@ -8,6 +9,7 @@ adk() { node "$kit/dist/cli.js" "$@"; }
 key() { jq -r ".$1" "$APPLE_DISTRIBUTION_KIT_CONFIG"; }
 out="$RUNNER_TEMP/ship"; mkdir -p "$out"
 
+[[ "$SEND" != true ]] || node "$kit/testflight/lane.mjs" held-back
 xcodebuild -showBuildSettings -json -project "$PROJECT" -alltargets -configuration Release -sdk iphoneos > "$out/settings.json"
 node "$kit/testflight/lane.mjs" settings "$out/settings.json" "$BUNDLE_ID" > "$out/app.json"
 team="$(jq -r .team "$out/app.json")"
@@ -17,12 +19,11 @@ build="$(node "$kit/testflight/lane.mjs" number)"
 echo "build=$build" >> "$GITHUB_OUTPUT"
 echo "$BUNDLE_ID $version ($build), from $(git rev-parse HEAD)"
 
-packages=()
-if [[ -n "${TESTED_PACKAGES:-}" ]]; then sh "$TESTED_PACKAGES" use "$PROJECT"; packages=(-onlyUsePackageVersionsFromResolvedFile); fi
 # Not signed here: that would make a development certificate on an empty Mac.
 xcodebuild archive -quiet -project "$PROJECT" -scheme "$SCHEME" -destination 'generic/platform=iOS' -archivePath "$out/app.xcarchive" \
-  ${packages[@]+"${packages[@]}"} CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build"
-[[ -z "${TESTED_PACKAGES:-}" ]] || sh "$TESTED_PACKAGES" check "$PROJECT"
+  CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build"
+# The hand-out compares these with what Ouro Feel tested.
+sh .ouro-ui-apple/scripts/tested-packages.sh save "$PROJECT" "$RUNNER_TEMP/built-packages" >/dev/null
 # An Info.plist with a number of its own would send every build under that number, and Apple refuses the second. An
 # extension has to match its app too.
 find "$out/app.xcarchive/Products/Applications" \( -name '*.app' -o -name '*.appex' \) | while IFS= read -r bundle; do
@@ -50,7 +51,7 @@ grep -q '^Authority=Apple Distribution: ' "$out/signature.txt" || { echo "::erro
 
 entitlements="$(jq -r .entitlements "$out/app.json")"
 sent=true
-adk xcode run --kind altool-upload --mode apply --platform ios --no-wait --package-path "$ipa" ${entitlements:+--entitlements "$entitlements"} --why "$KIT_WHY" \
+adk xcode run --kind altool-upload --mode apply --platform ios --no-wait --feel-later --package-path "$ipa" ${entitlements:+--entitlements "$entitlements"} --why "$KIT_WHY" \
   --api-key "$(key keyId)" --api-issuer "$(key issuerId)" --p8-file-path "$(key privateKeyPath)" --json > "$out/upload.json" || sent=false
 # altool can say the upload succeeded and still fail. What Apple then has is what counts, and the next step waits for it.
 if [[ "$sent" == false ]] && { ! grep -q 'UPLOAD SUCCEEDED' "$out/upload.json" || grep -q 'UPLOAD FAILED' "$out/upload.json"; }; then

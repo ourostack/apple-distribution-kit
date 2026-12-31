@@ -130,6 +130,10 @@ feel:
     # name, project, scheme and only-testing as in the app's own Feel workflow
 ```
 
+A workflow can upload while Ouro Feel still runs, so it waits for a Mac once: `--feel-later` sends an iPhone build
+without asking, and still refuses files changed after the checkout. The build is then with Apple, and the workflow must
+give it to nobody until Ouro Feel has passed on that commit. "Every green change reaches testers" works this way.
+
 Given `app-ref`, each job's name ends in the commit it tested, so a run for another commit never counts, and neither
 does the pull request's: merging makes a new commit. The upload stops with `feel_not_run`, sending nothing, when the
 Duo's job is missing or any phone's job failed. Each phone goes by its newest result on the commit, so a phone that failed
@@ -221,7 +225,7 @@ Set this up with an iPhone or iPad app's first build, so nobody ever has to send
 
 It needs no `apple-distribution.json` and no script of the app's own. These come first, or its runs fail:
 
-1. The app has its record in App Store Connect, with an internal TestFlight group that has its testers.
+1. The app has its record in App Store Connect, with an internal TestFlight group that has its testers. Make the group without automatic distribution. With it, Apple gives every build to the group at once, before Ouro Feel has passed, so the workflow sends nothing while the app has such a group.
 2. The app has an icon, and its `Info.plist` has `ITSAppUsesNonExemptEncryption`.
 3. The app's target has `DEVELOPMENT_TEAM` and `MARKETING_VERSION`. The `Info.plist` of the app and of each extension has `$(MARKETING_VERSION)` as `CFBundleShortVersionString` and `$(CURRENT_PROJECT_VERSION)` as `CFBundleVersion`. XcodeGen writes `1.0` and `1` unless `project.yml` says so under `info: properties:`, and then Apple would refuse the second build.
 4. The app's UI tests have an [Ouro Feel](https://github.com/ourostack/ouro-ui-apple/blob/main/docs/ouro-feel/README.md) test.
@@ -256,11 +260,11 @@ jobs:
       key-base64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
 ```
 
-- **Which commit goes out:** main's newest that passed every workflow in `checks`, when something in `app` changed since the last build. The Ouro Feel tests then run on that exact commit, on a folded iPhone Duo, before it is built.
+- **Which commit goes out:** main's newest that passed every workflow in `checks`, when something in `app` changed since the last build. The Ouro Feel tests then run on that exact commit, on a folded iPhone Duo, while another Mac builds it and sends it to Apple. Testers get the build only once they have passed. When they fail, the build stays with Apple, nobody is given it, it never goes to the App Store by itself, and the next build takes the next number.
 - **Signing** needs no certificate or profile of yours: Apple signs with the team's cloud-managed certificate. The app's entitlements go along, and so do its extensions' own. The run fails if signing made a certificate.
 - **Testers** get no notification for each build. TestFlight shows them the newest, and What to Test says what's new in it: see "Tell testers what's new", below.
 - **A failure** is tried once more within the hour, and then waits for the next change to the app. Running the workflow by hand tries it again.
-- **What each run came to** is on the commit it tried, as the status "TestFlight": the build testers have, what failed, or that no Mac came and nothing was tested. A run with nothing to send has a notice, "Nothing to do", that says why.
+- **What each run came to** is on the commit it tried, as the status "TestFlight": the build testers have, what failed, or that no Mac came for the tests or the build. A run with nothing to send has a notice, "Nothing to do", that says why.
 - **To hold builds on purpose**, put the reason in `distribution/testflight-held.txt`. Delete the file to go on.
 - **To try a change to signing** in a pull request, call the workflow with `send: false`. It signs that commit as a release does and sends nothing. The app needs its App Store Connect record for that too.
 - **What's out:** a commit whose build testers have carries the tag `testflight/<build>` and the status "Build <build> is on TestFlight". The next section sends those builds to the App Store.
