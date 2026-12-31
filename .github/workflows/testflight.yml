@@ -56,10 +56,26 @@ jobs:
       runner: ${{ inputs.runner }}
       prepare: ${{ inputs.prepare }}
 
+  # GitHub ends the job of a phone it never gave a Mac as "abandoned". Feel then passes that phone on a fresh Mac, but its
+  # result stays a failure and its own answer can be lost (spoonjoy/spoonjoy-apple#836). So this starts with always().
+  felt:
+    name: Did Ouro Feel pass in the end?
+    needs: [pick, feel]
+    if: always() && needs.pick.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, actions: read }
+    outputs: { passed: "${{ steps.felt.outputs.passed }}" }
+    steps:
+      - *lane
+      - id: felt
+        env: { GH_TOKEN: "${{ github.token }}", SAID: "${{ needs.feel.outputs.passed }}" }
+        run: node .adk/testflight/lane.mjs felt "${{ needs.pick.outputs.sha }}"
+
   publish:
     name: ${{ inputs.send && 'Send it to testers' || 'Sign it, and send nothing' }}
-    needs: [pick, feel]
-    if: ${{ !cancelled() && (needs.feel.result == 'success' || !inputs.send) }}
+    needs: [pick, felt]
+    if: ${{ always() && (needs.felt.outputs.passed == 'true' || (!inputs.send && !cancelled())) }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 110
     permissions: { contents: write, actions: read, checks: read, statuses: write }
@@ -118,7 +134,7 @@ jobs:
 
   after:
     name: Say why it didn't go out
-    needs: [pick, feel, publish]
+    needs: [pick, felt, publish]
     if: always() && needs.pick.outputs.sha != '' && needs.publish.result != 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5

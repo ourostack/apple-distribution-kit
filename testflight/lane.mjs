@@ -1,5 +1,6 @@
 // What .github/workflows/testflight.yml asks of git, GitHub and Apple, around ship.sh:
 //   pick                              the commit of main to send and its What to Test, in the step's outputs, or the reason there is none
+//   felt <commit>                     whether Ouro Feel passed on the commit in this run, in the step's outputs
 //   settings <settings> <bundle id>   the app's version, team and entitlements file, from xcodebuild's settings
 //   number                            the next build number
 //   entitlements <settings> <folder>  puts back what an unsigned archive lost
@@ -34,6 +35,12 @@ export function whatFailed(jobs) {
   const lost = jobs.filter(({ conclusion, steps }) => conclusion === "cancelled" && !steps?.length).map((job) => job.completed_at).sort()[0];
   return jobs.find(({ conclusion, steps, created_at }) => ["failure", "timed_out"].includes(conclusion) && steps?.length && !(lost && created_at >= lost))?.name;
 }
+
+/**
+ * Whether Ouro Feel passed on the commit: it said so, or the fresh Mac's own job did. A first Mac whose simulator broke
+ * ends as a success that tested nothing, so its job alone doesn't count.
+ */
+export const feelPassed = (said, jobs, sha) => said === "true" || jobs.some(({ name, conclusion }) => conclusion === "success" && name.endsWith(` on iPhone Duo, on a fresh runner at ${sha}`));
 
 /**
  * The newest commit of main whose checks all passed, when its app differs from the last build that went out.
@@ -122,6 +129,12 @@ const does = {
     tell(`Sending ${sha}: ${why}.`);
     tell(`\nWhat to Test:\n\n${text}`);
     if (warning) console.log(`::warning title=Testers can't see what's new::${warning} See the kit's manual, "Tell testers what's new".`);
+  },
+  felt(sha) {
+    const said = process.env.SAID;
+    const passed = feelPassed(said, said === "true" ? [] : gh(`repos/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}/jobs?per_page=100`).jobs, sha);
+    tell(`Ouro Feel ${passed ? "passed" : "didn't pass"} on ${sha}${passed && said !== "true" ? ", on a fresh Mac after the first one never came" : ""}.`);
+    if (passed) appendFileSync(process.env.GITHUB_OUTPUT, "passed=true\n");
   },
   ended(sha) {
     // The build may be out although a later step failed, and then its commit goes on saying so.
