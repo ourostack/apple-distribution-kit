@@ -9,6 +9,7 @@
 
 ## Unreleased
 
+- The shared TestFlight workflow sends a build when GitHub never gave its phone a Mac and Ouro Feel then passed on a fresh one. Before, the build was dropped although it had passed.
 - The shared TestFlight workflow says what's new in each build. A pull request that changes what people see adds a one-line note to `whats-new/`, and What to Test lists the ones added since the last build testers got. `ourostack/apple-distribution-kit/testflight` checks that a pull request has its note. Before, every build carried the same `distribution/what-to-test.txt`, so testers couldn't tell what had changed. See the manual, "Tell testers what's new".
 - `apple-distribution-kit update` brings an installed kit to the newest version, and any command says on stderr when the kit is behind. Before, the plugin's skills updated themselves and the command didn't, so skills named commands that weren't there. See the README, "Keep it current".
 - `--flag=value` works on every command. Before, `--dry-run=true` was accepted and then ignored, so `signing revoke-api-certificates --dry-run=true` revoked certificates.

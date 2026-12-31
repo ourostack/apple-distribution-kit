@@ -19,9 +19,9 @@ const { choose, expand, notesFor, whatFailed } = (await import(lane)) as {
 const pick = (more: Partial<Parameters<typeof choose>[0]> = {}) => choose({ commits: ["c", "b", "a"], out: new Set(["a"]), passed: () => true, changed: () => true, tries: () => 0, ...more });
 
 /** Runs `lane.mjs pick` in a made-up repository, with a stand-in for gh. */
-async function runPick(answers: { runs?: string[]; statuses?: { context: string; state: string }[]; marked?: string[]; jobs?: Job[] }, { event = "schedule", held = false, step = "pick" } = {}) {
+async function runPick(answers: { runs?: string[]; statuses?: { context: string; state: string }[]; marked?: string[]; jobs?: Job[] }, { event = "schedule", held = false, step = "pick", said: answer = "" } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "adk-lane-"));
-  const env: NodeJS.ProcessEnv = { ...process.env, GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: event, GITHUB_RUN_ID: "7", MAIN: "main", GITHUB_OUTPUT: join(dir, "out"), GITHUB_STEP_SUMMARY: join(dir, "summary"), APP: "App project.yml", CHECKS: "ci.yml", PATH: `${dir}/bin:${process.env.PATH}`,
+  const env: NodeJS.ProcessEnv = { ...process.env, GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: event, GITHUB_RUN_ID: "7", SAID: answer, MAIN: "main", GITHUB_OUTPUT: join(dir, "out"), GITHUB_STEP_SUMMARY: join(dir, "summary"), APP: "App project.yml", CHECKS: "ci.yml", PATH: `${dir}/bin:${process.env.PATH}`,
     GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@example.com", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@example.com" };
   const run = (command: string, args: string[]) => new Promise<string>((done, fail) => execFile(command, args, { cwd: dir, env }, (error, stdout, stderr) => (error ? fail(new Error(stderr)) : done(stdout.trim()))));
   const commit = async (file: string) => { await writeFile(join(dir, file), `${Math.random()}`); await run("git", ["add", file]); await run("git", ["commit", "-qm", file]); return run("git", ["rev-parse", "HEAD"]); };
@@ -36,14 +36,14 @@ async function runPick(answers: { runs?: string[]; statuses?: { context: string;
   const file = async (name: string, value: unknown) => writeFile(join(dir, `${name}.json`), JSON.stringify(value));
   await file("runs", { workflow_runs: (answers.runs ?? ["first", "docs", "second"]).map((name) => ({ head_sha: named[name] })) });
   await file("statuses", answers.statuses ?? []);
-  await file("jobs", { jobs: answers.jobs ?? [] });
+  await file("jobs", { jobs: (answers.jobs ?? []).map((job) => ({ ...job, name: job.name.replace("SECOND", second) })) });
   await file("graphql", { data: { repository: { object: { history: { nodes: (answers.marked ?? []).map((name) => ({ oid: named[name], status: { context: { state: "SUCCESS", description: "Build 5 is on TestFlight" } } })) } } } } });
   await writeFile(join(dir, "bin/gh"), `#!/bin/sh\necho "$*" >> "${dir}/asked"\ncase "$*" in *graphql*) cat "${dir}/graphql.json" ;; *actions/workflows*) cat "${dir}/runs.json" ;; *actions/runs/7/jobs*) cat "${dir}/jobs.json" ;; *commits/*/statuses*) cat "${dir}/statuses.json" ;; esac\n`);
   await chmod(join(dir, "bin/gh"), 0o755);
-  const said = await run("node", [lane, step, ...(step === "ended" ? [second] : [])]);
+  const said = await run("node", [lane, step, ...(["ended", "felt"].includes(step) ? [second] : [])]);
   const tags = await run("git", ["tag", "--list", "--format=%(refname:short) %(objectname)"]);
   const read = (name: string) => readFile(join(dir, name), "utf8").catch(() => "");
-  return { said, tags, sha: /^sha=(.*)$/m.exec(await read("out"))?.[1] ?? "", asked: await read("asked"), ...named } as { said: string; tags: string; sha: string; asked: string; first: string; docs: string; second: string };
+  return { said, tags, passed: (await read("out")).includes("passed=true"), sha: /^sha=(.*)$/m.exec(await read("out"))?.[1] ?? "", asked: await read("asked"), ...named } as { said: string; tags: string; passed: boolean; sha: string; asked: string; first: string; docs: string; second: string };
 }
 
 describe("the TestFlight workflow sends each green change of the app once", { timeout: 60_000 }, () => {
@@ -91,6 +91,8 @@ describe("the TestFlight workflow sends each green change of the app once", { ti
     // The job after the phone that never came only passes that on.
     expect(whatFailed(noMac)).toBeUndefined();
     expect(whatFailed([picked, job("Send it to testers", "cancelled", 9)])).toBeUndefined();
+    // Once a fresh Mac passed that phone, the upload's own failure is what stopped the build.
+    expect(whatFailed([...noMac.filter(({ conclusion }) => conclusion !== "failure"), job("Ouro Feel / iPhone Duo, on a fresh runner at b", "success", 9, "10:31", "10:50"), job("Send it to testers", "failure", 9, "10:51", "11:00")])).toBe("Send it to testers");
   });
 
   it("says on the commit why a try didn't go out", async () => {
@@ -104,6 +106,25 @@ describe("the TestFlight workflow sends each green change of the app once", { ti
     // The build went out before a later step failed.
     const out = await runPick({ statuses: [{ context: "TestFlight", state: "success" }, ...pending], jobs: [picked, job("Send it to testers", "failure", 9)] }, { step: "ended" });
     expect(out.asked).not.toContain("--silent");
+  });
+
+  it("sends a build whose phone never got a Mac and passed on a fresh one, and none Ouro Feel didn't pass", async () => {
+    const felt = async (said: string, ...jobs: Job[]) => (await runPick({ jobs: [picked, ...jobs] }, { step: "felt", said })).passed;
+    const first = (conclusion: string) => job("TestFlight / Ouro Feel / App on iPhone Duo at SECOND", conclusion, 0);
+    const fresh = (conclusion: string, sha = "SECOND") => job(`TestFlight / Ouro Feel / App on iPhone Duo, on a fresh runner at ${sha}`, conclusion);
+    expect(await felt("true")).toBe(true);
+    expect(await felt("", first("abandoned"), fresh("success"))).toBe(true);
+    expect(await felt("false", first("failure"), fresh("failure"))).toBe(false);
+    expect(await felt("", first("abandoned"), fresh("cancelled"))).toBe(false);
+    expect(await felt("", first("abandoned"), fresh("success", "b".repeat(40)))).toBe(false);
+    // A first Mac whose simulator broke ends as a success that tested nothing.
+    expect(await felt("", first("success"))).toBe(false);
+
+    // A name misspelled between Ouro Feel and the upload reads as empty, and no build is ever sent.
+    const workflow = await readFile(new URL("../.github/workflows/testflight.yml", import.meta.url), "utf8");
+    expect(workflow).toContain('SAID: "${{ needs.feel.outputs.passed }}"');
+    expect(workflow).toContain('outputs: { passed: "${{ steps.felt.outputs.passed }}" }');
+    expect(workflow).toContain("needs: [pick, felt]\n    if: ${{ always() && (needs.felt.outputs.passed == 'true' || (!inputs.send && !cancelled())) }}");
   });
 
   it("sends nothing while the app's repository says builds are held", async () => {
